@@ -1,0 +1,160 @@
+from functools import cache
+
+import numpy as np
+import pytest
+import shapely
+from scipy import ndimage
+from shapely.geometry import Polygon as ShapelyPolygon
+
+from decor_plate.geometry import inner_box
+from decor_plate.reaction import RASTER_MM, ReactionParams, _bridge_islands, generate
+from decor_plate.render import rasterize
+from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
+from decor_plate.validate import validate
+
+TOL = 1e-3
+SMALL = {"width_mm": 80.0, "height_mm": 60.0}
+STYLES = ("spots", "stripes", "coral")
+
+VARIANTS = [
+    *(ReactionParams(**SMALL, style=style) for style in STYLES),
+    ReactionParams(**SMALL, style="spots", feature_mm=6.0),
+    ReactionParams(**SMALL, style="coral", feature_mm=3.0, seed=2),
+]
+
+
+@cache
+def generated(params: ReactionParams) -> Pattern:
+    return generate(params)
+
+
+def hole_geoms(params: ReactionParams) -> np.ndarray:
+    return np.array([ShapelyPolygon(h) for h in generated(params).holes])
+
+
+def full_holes(params: ReactionParams) -> np.ndarray:
+    """Holes that do not touch the inner rectangle's edge (not cut by the frame)."""
+    holes = hole_geoms(params)
+    inner = inner_box(params.width_mm, params.height_mm, params.frame_mm)
+    return holes[shapely.distance(inner.boundary, holes) > TOL]
+
+
+def roundness(holes: np.ndarray) -> np.ndarray:
+    """Isoperimetric quotient: 1 for a disk, small for long stripes."""
+    return 4 * np.pi * shapely.area(holes) / shapely.length(holes) ** 2
+
+
+@pytest.mark.parametrize("params", VARIANTS)
+def test_holes_are_simply_connected_and_inside_the_frame(params: ReactionParams) -> None:
+    w, h, f = params.width_mm, params.height_mm, params.frame_mm
+    holes = hole_geoms(params)
+    assert holes.size
+    assert shapely.is_valid(holes).all()
+    assert (shapely.get_num_interior_rings(holes) == 0).all()
+    assert shapely.covers(shapely.box(f, f, w - f, h - f).buffer(TOL), holes).all()
+
+
+@pytest.mark.parametrize("params", VARIANTS)
+def test_holes_are_separated_by_min_feature(params: ReactionParams) -> None:
+    holes = hole_geoms(params)
+    left, right = shapely.STRtree(holes).query(holes, predicate="dwithin", distance=params.min_feature_mm - TOL)
+    assert np.array_equal(left, right)
+
+
+@pytest.mark.parametrize("params", VARIANTS)
+def test_holes_are_at_least_min_gap_wide(params: ReactionParams) -> None:
+    radius = params.min_gap_mm / 2 - TOL
+    for hole in hole_geoms(params):
+        core = hole.buffer(-radius)
+        assert not core.is_empty
+        assert core.buffer(radius).area >= 0.99 * hole.area
+
+
+@pytest.mark.parametrize("feature_mm", [4.0, 6.0])
+def test_spot_diameter_follows_feature_mm(feature_mm: float) -> None:
+    spots = full_holes(ReactionParams(**SMALL, style="spots", feature_mm=feature_mm))
+    assert spots.size >= 10
+    assert np.median(roundness(spots)) > 0.9
+    diameters = np.sqrt(4 * shapely.area(spots) / np.pi)
+    assert 0.8 * feature_mm <= np.median(diameters) <= 1.2 * feature_mm
+
+
+@pytest.mark.parametrize("style", ["stripes", "coral"])
+def test_band_width_follows_feature_mm(style: str) -> None:
+    params = ReactionParams(**SMALL, style=style)
+    holes = hole_geoms(params)
+    mean_width = 2 * shapely.area(holes).sum() / shapely.length(holes).sum()
+    assert 0.75 * params.feature_mm <= mean_width <= 1.25 * params.feature_mm
+    assert np.median(roundness(holes)) < 0.8
+
+
+def test_styles_differ() -> None:
+    variants = [ReactionParams(**SMALL, style=style) for style in STYLES]
+    assert len({generated(params).holes for params in variants}) == len(STYLES)
+    spots, stripes, coral = (
+        shapely.area(hole_geoms(p)).sum() / inner_box(p.width_mm, p.height_mm, p.frame_mm).area for p in variants
+    )
+    assert spots < 0.3 < min(stripes, coral)
+    assert max(stripes, coral) < 0.6
+
+
+def test_black_islands_are_bridged_to_the_frame() -> None:
+    yy, xx = np.mgrid[:200, :200]
+    r = np.hypot(yy - 100, xx - 100)
+    white = (r > 30) & (r < 60)  # a white ring around a black disk, inside the black border
+    _bridge_islands(white, 0.85 / RASTER_MM)
+    black = ~white
+    _, count = ndimage.label(black)
+    assert count == 1
+    assert black[100, 100] and black[0, 0]
+    assert white.sum() > 0.85 * ((r > 30) & (r < 60)).sum()
+
+
+def test_meta_reports_effective_parameters() -> None:
+    params = VARIANTS[0]
+    pattern = generated(params)
+    meta = pattern.meta
+    assert pattern.name == "reaction"
+    assert meta["holes"] == len(pattern.holes)
+    assert {k: meta[k] for k in ("style", "feed", "kill", "feature_mm", "steps", "seed")} == {
+        "style": "spots",
+        "feed": 0.035,
+        "kill": 0.065,
+        "feature_mm": 4.0,
+        "steps": 6000,
+        "seed": 0,
+    }
+    cell = meta["cell_mm"]
+    assert isinstance(cell, float) and 0.5 < cell < 0.7
+
+
+def test_same_seed_is_deterministic_and_seed_changes_layout() -> None:
+    a = generate(ReactionParams(**SMALL, style="stripes", seed=5))
+    assert a.holes == generate(ReactionParams(**SMALL, style="stripes", seed=5)).holes
+    assert a.holes != generate(ReactionParams(**SMALL, style="stripes", seed=6)).holes
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ({"feature_mm": 2.9}, "feature_mm >= 3"),
+        ({"width_mm": 10.0}, "inner area"),
+    ],
+)
+def test_infeasible_params_raise(override: dict[str, float], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        generate(ReactionParams(**{**SMALL, **override}))
+
+
+@pytest.mark.parametrize("style", ["spots", "stripes"])
+def test_small_sheet_style_passes_validation(style: str) -> None:
+    pattern = generated(ReactionParams(**SMALL, style=style))
+    report = validate(rasterize(pattern, 200), 200, width_mm=SMALL["width_mm"], height_mm=SMALL["height_mm"])
+    assert report.ok, str(report)
+
+
+def test_default_sheet_passes_validation() -> None:
+    pattern = generate(ReactionParams())
+    assert (pattern.width_mm, pattern.height_mm) == (SHEET_WIDTH_MM, SHEET_HEIGHT_MM)
+    report = validate(rasterize(pattern, 200), 200)
+    assert report.ok, str(report)

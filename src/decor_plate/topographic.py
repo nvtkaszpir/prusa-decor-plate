@@ -1,0 +1,277 @@
+"""Topographic map: contour lines of a random terrain as dashed white bands on black.
+
+The terrain is a sum of random gaussian hills (and valleys) in a few octaves over the inner
+rectangle, sampled on a fine grid and normalised to [0, 1].  ``terrain`` shapes that noise into
+one of the classic landforms of procedural terrain and topographic maps: rolling ``hills``,
+``ridges`` (Musgrave's ridged noise ``(1 - |noise|)^2``: sharp mountain chains), ``islands``
+(a few tall peaks rising from a flat sea, an archipelago) and ``crater`` (a volcano whose rim
+drops into a caldera floor), see https://heredragonsabound.blogspot.com/2016/10/mountains.html.
+Contour lines at multiples of ``interval`` become white bands of width ``band``; closed bands
+would cut black islands out of the sheet, so every contour is broken into dashes separated by
+black bridges (stencil style).
+
+Why the contest rules hold:
+
+* spacing: on each grid cell the bilinear interpolant's slope is bounded by the larger of the
+  two parallel edge differences per axis, so ``L`` = max over cells of their hypot is a Lipschitz
+  constant of the whole field.  Points on two levels ``interval = L * spacing`` apart are
+  therefore >= ``spacing`` apart, and bands of neighbouring levels leave >= spacing - band
+  >= min_feature of black between them;
+* gap width: every dash is clipped to the inner rectangle and opened with a disk of radius
+  >= min_gap / 2, so each white opening is at least min_gap wide;
+* feature width: a hole that wraps around too-thin black (both arms of a dash on a hairpin bend)
+  grows under a closing by min_feature / 2 and is dropped; of two holes closer than min_feature
+  (dashes of the same level near a saddle or on a tight curve) only the larger one is kept;
+* connectivity: holes are disjoint, simply connected and inside the inner rectangle, so the
+  material is one region together with the frame; bridges keep the black inside closed
+  contours attached.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Literal
+
+import numpy as np
+from contourpy import LineType, contour_generator
+from shapely.geometry import LineString
+from shapely.geometry import Polygon as ShapelyPolygon
+from shapely.ops import substring
+
+from decor_plate.geometry import (
+    fillet_radius,
+    hole_pattern,
+    inner_bounds,
+    inner_box,
+    notch_free,
+    open_holes,
+    separated,
+)
+from decor_plate.spec import (
+    FRAME_MM,
+    MIN_FEATURE_MM,
+    MIN_GAP_MM,
+    SHEET_HEIGHT_MM,
+    SHEET_WIDTH_MM,
+    Pattern,
+    Polygon,
+)
+
+GRID_MM = 0.5
+"""Terrain sampling step."""
+
+OCTAVES = 3
+"""Hill layers; each has half the hill size of the previous one."""
+
+PERSISTENCE = 0.4
+"""Amplitude ratio between consecutive octaves."""
+
+MIN_SIGMA_MM = 4 * GRID_MM
+"""Smallest hill sigma the grid resolves well."""
+
+HILL_PAD_SIGMAS = 3.0
+"""Hill centres extend this many sigmas beyond the inner rectangle so edges look like the middle."""
+
+MIN_SCALE_MM = 2 * 2 ** (OCTAVES - 1) * MIN_SIGMA_MM
+"""Smallest ``scale_mm`` whose finest octave still has hills of ``MIN_SIGMA_MM``."""
+
+ISLAND_SEA = 0.2
+"""Sea level of ``islands`` below which the terrain is flat."""
+
+ISLAND_NOISE = 0.25
+"""Amplitude of the noise roughening the ``islands`` coastlines, relative to the smallest peak."""
+
+ISLAND_AREA_SCALES = 1.5
+"""``islands`` puts one peak per square of this many ``scale_mm`` on a side (at least two)."""
+
+CRATER_RIM = 0.22
+"""``crater`` rim radius as a fraction of the shorter inner side."""
+
+CRATER_FLANK = 0.3
+"""``crater`` outer flank sigma as a fraction of the shorter inner side."""
+
+CRATER_WALL = 0.09
+"""``crater`` inner wall sigma as a fraction of the shorter inner side."""
+
+CRATER_FLOOR = 0.45
+"""``crater`` caldera floor height relative to the rim."""
+
+CRATER_NOISE = 0.2
+"""Amplitude of the noise roughening the ``crater`` flanks, relative to the rim."""
+
+Terrain = Literal["hills", "ridges", "islands", "crater"]
+
+
+@dataclass(frozen=True)
+class TopographicParams:
+    spacing_mm: float = 5.0  # minimum distance between neighbouring contour centrelines
+    band_mm: float = 1.8  # white contour band width
+    dash_mm: float = 40.0  # length of each white dash along the contour
+    bridge_mm: float = 2.0  # black bridge between dashes
+    scale_mm: float = 70.0  # feature size of the terrain
+    seed: int = 0
+    terrain: Terrain = "hills"  # hills | ridges (mountain chains) | islands (archipelago) | crater (caldera)
+    width_mm: float = SHEET_WIDTH_MM
+    height_mm: float = SHEET_HEIGHT_MM
+    frame_mm: float = FRAME_MM
+    min_feature_mm: float = MIN_FEATURE_MM
+    min_gap_mm: float = MIN_GAP_MM
+
+
+def _round_up(value: float) -> float:
+    """``value`` rounded up to 0.1 mm, ignoring float noise such as 1.8 + 1.5 = 3.3000000000000003."""
+    return math.ceil(round(value * 10, 9)) / 10
+
+
+def _sigmas(scale_mm: float) -> list[float]:
+    return [scale_mm / 2 / 2**k for k in range(OCTAVES)]
+
+
+def _validate(p: TopographicParams) -> None:
+    min_band = 2 * fillet_radius(0.0, p.min_gap_mm)
+    if p.band_mm < min_band:
+        raise ValueError(
+            f"band_mm {p.band_mm:g} is narrower than min_gap {p.min_gap_mm:g} mm plus arc margin;"
+            f" use band_mm >= {_round_up(min_band):g}"
+        )
+    if p.spacing_mm < p.band_mm + p.min_feature_mm:
+        raise ValueError(
+            f"spacing_mm {p.spacing_mm:g} leaves less than min_feature {p.min_feature_mm:g} mm of black between"
+            f" {p.band_mm:g} mm bands; use spacing_mm >= {_round_up(p.band_mm + p.min_feature_mm):g}"
+        )
+    if p.bridge_mm < p.min_feature_mm:
+        raise ValueError(f"bridge_mm {p.bridge_mm:g} is thinner than min_feature {p.min_feature_mm:g} mm")
+    if p.dash_mm < p.band_mm:
+        raise ValueError(f"dash_mm {p.dash_mm:g} is shorter than the band; use dash_mm >= {p.band_mm:g}")
+    if p.scale_mm < MIN_SCALE_MM:
+        raise ValueError(f"scale_mm {p.scale_mm:g} is too fine for the {GRID_MM:g} mm grid; use scale_mm >= {MIN_SCALE_MM:g}")
+
+
+def _noise(p: TopographicParams, x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """(len(y), len(x)) signed sum of random gaussian hills and valleys over a few octaves."""
+    z = np.zeros((y.size, x.size))
+    for k, sigma in enumerate(_sigmas(p.scale_mm)):
+        pad = HILL_PAD_SIGMAS * sigma
+        lo_x, hi_x, lo_y, hi_y = x[0] - pad, x[-1] + pad, y[0] - pad, y[-1] + pad
+        n = max(1, round((hi_x - lo_x) * (hi_y - lo_y) / (2 * sigma) ** 2))
+        cx, cy = rng.uniform(lo_x, hi_x, n), rng.uniform(lo_y, hi_y, n)
+        amplitude = rng.normal(0.0, PERSISTENCE**k, n)
+        gx = np.exp(-((x[None, :] - cx[:, None]) ** 2) / (2 * sigma**2))
+        gy = np.exp(-((y[:, None] - cy[None, :]) ** 2) / (2 * sigma**2))
+        z += (gy * amplitude) @ gx
+    return z
+
+
+def _peaks(p: TopographicParams, x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """A few gaussian peaks of height in [0.5, 1] centred well inside the inner rectangle."""
+    w, h = x[-1] - x[0], y[-1] - y[0]
+    n = max(2, round(w * h / (ISLAND_AREA_SCALES * p.scale_mm) ** 2))
+    cx = rng.uniform(x[0] + 0.15 * w, x[-1] - 0.15 * w, n)
+    cy = rng.uniform(y[0] + 0.15 * h, y[-1] - 0.15 * h, n)
+    sigma = p.scale_mm / 3 * rng.uniform(0.6, 1.2, n)
+    height = rng.uniform(0.5, 1.0, n)
+    d2 = (x[None, None, :] - cx[:, None, None]) ** 2 + (y[None, :, None] - cy[:, None, None]) ** 2
+    return (height[:, None, None] * np.exp(-d2 / (2 * sigma[:, None, None] ** 2))).max(axis=0)
+
+
+def _caldera(x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Radial volcano: a gentle outer flank up to a rim of height 1 and a steeper wall down to the floor."""
+    w, h = x[-1] - x[0], y[-1] - y[0]
+    side = min(w, h)
+    cx = rng.uniform(x[0] + 0.4 * w, x[-1] - 0.4 * w)
+    cy = rng.uniform(y[0] + 0.4 * h, y[-1] - 0.4 * h)
+    r = np.hypot(x[None, :] - cx, y[:, None] - cy) - CRATER_RIM * side
+    flank = np.exp(-(r**2) / (2 * (CRATER_FLANK * side) ** 2))
+    wall = CRATER_FLOOR + (1 - CRATER_FLOOR) * np.exp(-(r**2) / (2 * (CRATER_WALL * side) ** 2))
+    return np.where(r > 0, flank, wall)
+
+
+def _terrain(p: TopographicParams, x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """(len(y), len(x)) terrain of the requested landform, scaled to [0, 1]."""
+    noise = _noise(p, x, y, rng)
+    n = noise / np.abs(noise).max()
+    match p.terrain:
+        case "hills":
+            z = noise
+        case "ridges":
+            z = (1 - np.abs(n)) ** 2
+        case "islands":
+            z = np.maximum(_peaks(p, x, y, rng) + ISLAND_NOISE * n - ISLAND_SEA, 0.0)
+        case "crater":
+            z = _caldera(x, y, rng) + CRATER_NOISE * n
+    return (z - z.min()) / (z.max() - z.min())
+
+
+def _max_slope(z: np.ndarray, dx: float, dy: float) -> float:
+    """Lipschitz constant of the bilinear interpolant of ``z`` (per mm)."""
+    slope_x = np.abs(np.diff(z, axis=1)) / dx
+    slope_y = np.abs(np.diff(z, axis=0)) / dy
+    cell_x = np.maximum(slope_x[:-1], slope_x[1:])
+    cell_y = np.maximum(slope_y[:, :-1], slope_y[:, 1:])
+    return float(np.hypot(cell_x, cell_y).max())
+
+
+def _contours(x: np.ndarray, y: np.ndarray, z: np.ndarray, levels: np.ndarray) -> list[tuple[LineString, bool]]:
+    """Contour lines in mm with a flag telling whether each one is a closed loop."""
+    generator = contour_generator(x, y, z, line_type=LineType.Separate)
+    lines: list[tuple[LineString, bool]] = []
+    for level in levels:
+        for points in generator.lines(float(level)):
+            if len(points) >= 2:
+                lines.append((LineString(points), len(points) > 2 and bool(np.array_equal(points[0], points[-1]))))
+    return lines
+
+
+def _dashes(line: LineString, closed: bool, p: TopographicParams) -> list[LineString]:
+    """Split ``line`` into dashes close to ``dash_mm`` separated by ``bridge_mm``, evenly over its length.
+
+    A closed loop gets as many bridges as dashes; an open line starts and ends with a dash.
+    """
+    length = line.length
+    period = p.dash_mm + p.bridge_mm
+    if closed:
+        n = max(1, round(length / period))
+        dash = length / n - p.bridge_mm
+    else:
+        n = max(1, round((length + p.bridge_mm) / period))
+        dash = (length - (n - 1) * p.bridge_mm) / n
+    if dash < p.band_mm:
+        return []
+    step = dash + p.bridge_mm
+    return [substring(line, i * step, i * step + dash) for i in range(n)]
+
+
+def generate(params: TopographicParams) -> Pattern:
+    """Build the topographic pattern; raises ``ValueError`` if the minimum feature/gap rules cannot be met."""
+    p = params
+    _validate(p)
+    x0, y0, x1, y1 = inner_bounds(p.width_mm, p.height_mm, p.frame_mm)
+    x = np.linspace(x0, x1, max(2, round((x1 - x0) / GRID_MM) + 1))
+    y = np.linspace(y0, y1, max(2, round((y1 - y0) / GRID_MM) + 1))
+    z = _terrain(p, x, y, np.random.default_rng(p.seed))
+
+    interval = _max_slope(z, x[1] - x[0], y[1] - y[0]) * p.spacing_mm
+    levels = interval * np.arange(1, math.ceil(1 / interval))
+    dashes = [dash for line, closed in _contours(x, y, z, levels) for dash in _dashes(line, closed, p)]
+
+    inner = inner_box(p.width_mm, p.height_mm, p.frame_mm)
+    bands = [dash.buffer(p.band_mm / 2, cap_style="flat").intersection(inner) for dash in dashes]
+    cut = open_holes(bands, inset_mm=0.0, radius_mm=fillet_radius(0.0, p.min_gap_mm), min_feature_mm=p.min_feature_mm)
+    shapes = [ShapelyPolygon(c) for c in cut]
+    sound = notch_free(shapes, p.min_feature_mm)
+    holes: list[Polygon] = [cut[sound[i]] for i in separated([shapes[i] for i in sound], p.min_feature_mm)]
+
+    meta: dict[str, object] = {
+        "interval": round(interval, 4),
+        "levels": len(levels),
+        "dashes": len(holes),
+        "spacing_mm": p.spacing_mm,
+        "band_mm": p.band_mm,
+        "dash_mm": p.dash_mm,
+        "bridge_mm": p.bridge_mm,
+        "scale_mm": p.scale_mm,
+        "terrain": p.terrain,
+        "seed": p.seed,
+    }
+    return hole_pattern(p.width_mm, p.height_mm, p.frame_mm, holes, "topographic", meta)
