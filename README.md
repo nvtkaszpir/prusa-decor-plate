@@ -15,6 +15,9 @@ op-art and more) for the
 [Prusa Decor Sheet contest](https://blog.prusa3d.com/the-decor-sheet-contest-choose-the-next-design-and-win-a-usd-500-voucher/).
 Each pattern produces a production PNG, an SVG and a preview image, and is checked against the contest rules.
 
+Browse every pattern and variant in the gallery on the documentation site:
+[nvtkaszpir.github.io/prusa-decor-plate](https://nvtkaszpir.github.io/prusa-decor-plate/).
+
 ![gallery](out/gallery.png)
 
 ## Contest constraints (rules section 4.4)
