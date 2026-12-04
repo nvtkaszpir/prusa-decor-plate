@@ -10,7 +10,7 @@ from decor_plate.agate import GEODE_RINGS, GRID_MM, JASPER_SPOT, AgateParams, Fi
 from decor_plate.geometry import inner_bounds
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
@@ -49,6 +49,11 @@ def test_default_sheet_passes_validation() -> None:
     assert (pattern.width_mm, pattern.height_mm) == (SHEET_WIDTH_MM, SHEET_HEIGHT_MM)
     report = validate(rasterize(pattern, 200), 200)
     assert report.ok, str(report)
+
+
+def test_sheet_254x241_passes_vector_validation() -> None:
+    # A tight closed band at this size used to curl around black behind a sub-1.5 mm bridge.
+    assert validate_vector(generate(AgateParams(width_mm=254.0, height_mm=241.0))).ok
 
 
 @pytest.mark.parametrize("stone", STONES)

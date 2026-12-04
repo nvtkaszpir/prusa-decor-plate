@@ -20,7 +20,7 @@ from decor_plate.physarum import (
 )
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
-from decor_plate.validate import COVERAGE_RANGE, validate
+from decor_plate.validate import COVERAGE_RANGE, validate, validate_vector
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
@@ -253,4 +253,10 @@ def test_default_sheet_passes_validation() -> None:
     pattern = generate(PhysarumParams())
     assert (pattern.width_mm, pattern.height_mm) == (SHEET_WIDTH_MM, SHEET_HEIGHT_MM)
     report = validate(rasterize(pattern, 200), 200)
+    assert report.ok, str(report)
+
+
+def test_veins_crossing_the_edge_run_into_the_frame() -> None:
+    # At 254 x 241 mm a vein cut by the frame used to stop short and meet it on a sub-minimum neck.
+    report = validate_vector(generate(PhysarumParams(width_mm=254.0, height_mm=241.0)))
     assert report.ok, str(report)

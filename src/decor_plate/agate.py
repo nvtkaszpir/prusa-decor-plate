@@ -27,8 +27,10 @@ Why the contest rules hold (same construction as ``topographic``):
 * gap width: every band and solid is clipped to the inner rectangle and opened with a disk of
   radius >= min_gap / 2; crystal teeth are themselves opened with a disk of radius
   >= min_feature / 2, so they are wide enough;
-* feature width: band holes wrapping too-thin black are dropped (``notch_free``); of two holes
-  closer than min_feature only the larger one is kept (``separated``);
+* feature width: band holes wrapping too-thin black are dropped (``notch_free``), and so are band holes
+  that curl around black behind a neck thinner than min_feature (``_unwrapped``: on a tight loop the
+  inner edges of a bridge are closer than ``bridge_mm``); of two holes closer than min_feature only the
+  larger one is kept (``separated``);
 * connectivity: holes are disjoint, simply connected and inside the inner rectangle; closed bands
   are broken into dashes by black bridges so no black is cut off.
 
@@ -42,6 +44,7 @@ from dataclasses import dataclass
 from typing import Literal, NamedTuple
 
 import numpy as np
+import shapely
 from contourpy import LineType, contour_generator
 from scipy import ndimage
 from shapely import Point
@@ -69,7 +72,7 @@ from decor_plate.spec import (
     Pattern,
     Polygon,
 )
-from decor_plate.validate import COVERAGE_RANGE
+from decor_plate.validate import COVERAGE_RANGE, PENINSULA_AREA_FLOOR_MM2
 
 GRID_MM = 0.5
 """Field sampling step."""
@@ -418,6 +421,19 @@ def _dashes(line: LineString, closed: bool, p: AgateParams) -> list[LineString]:
     return [substring(line, i * step, i * step + dash) for i in range(n)]
 
 
+def _unwrapped(holes: list[ShapelyPolygon], min_feature_mm: float) -> list[int]:
+    """Indices of holes that do not enclose black behind a neck thinner than ``min_feature_mm``.
+
+    Dilating such a hole by ``min_feature_mm / 2`` closes the neck and traps the black as an interior ring.
+    """
+    dilated = shapely.buffer(np.array(holes, dtype=object), min_feature_mm / 2, quad_segs=16)
+    return [
+        i
+        for i, d in enumerate(dilated)
+        if all(ShapelyPolygon(ring).area <= PENINSULA_AREA_FLOOR_MM2 for ring in d.interiors)
+    ]
+
+
 def generate(params: AgateParams) -> Pattern:
     """Build the banded-stone pattern; raises ``ValueError`` if the contest rules cannot be met."""
     p = params
@@ -436,7 +452,8 @@ def generate(params: AgateParams) -> Pattern:
     bands = [dash.buffer(p.band_mm / 2, cap_style="flat").intersection(inner) for dash in dashes]
     cut = open_holes(bands, inset_mm=0.0, radius_mm=radius, min_feature_mm=p.min_feature_mm)
     shapes = [ShapelyPolygon(c) for c in cut]
-    cut = [cut[i] for i in notch_free(shapes, p.min_feature_mm)]
+    keep = set(notch_free(shapes, p.min_feature_mm)) & set(_unwrapped(shapes, p.min_feature_mm))
+    cut = [c for i, c in enumerate(cut) if i in keep]
     solids = [s.intersection(inner) for s in field.solids]
     cut += open_holes(solids, inset_mm=0.0, radius_mm=radius, min_feature_mm=p.min_feature_mm)
     shapes = [ShapelyPolygon(c) for c in cut]

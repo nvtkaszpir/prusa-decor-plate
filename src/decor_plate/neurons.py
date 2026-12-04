@@ -44,9 +44,10 @@ From drawing to stencil: the black primitives are drawn with round joins and cap
 pixel wide) on the ``fieldholes`` raster over the inner rectangle, padded with the frame (the gyri
 sulci are rasterised directly).  As in the metaballs pattern the white is opened with a disk of
 min_gap / 2 (for gyri the black too, with a disk of min_feature / 2, as converging sulci can pinch a
-gyrus), every black component is joined to the frame by the bridges of a minimum spanning tree and
-the white is opened again (only turning white into black); the white regions are vectorised
-(exteriors only), clipped to the inner rectangle, opened with a disk of radius >= min_gap / 2, and
+gyrus, and a black neck where a sulcus end comes close to another sulcus is bridged, see
+``_bridge_necks``), every black component is joined to the frame by the bridges of a minimum
+spanning tree and the white is opened again (only turning white into black); the white regions are
+vectorised (exteriors only), clipped to the inner rectangle, opened with a disk of radius >= min_gap / 2, and
 holes closer than min_feature across a black junction are trimmed, larger first.
 
 Why the contest rules hold:
@@ -889,11 +890,26 @@ def _draw(drawing: Sketch, bounds: Bounds, pad: int, shape: tuple[int, int]) -> 
     return np.asarray(image) > 0
 
 
+def _bridge_necks(white: np.ndarray, radius_px: float) -> np.ndarray:
+    """``white`` with every black neck narrower than ``2 * radius_px`` widened by a bridge.
+
+    Opening the black only drops what a disk cannot reach: a sulcus ending close to another sulcus
+    (or to itself, around a gyrus) leaves a neck between two round ends that is narrower than the
+    disk yet still covered by disks beside it.  The neck splits the black's core (the pixels farther
+    than ``radius_px`` from the white), so the core components are joined like the black ones are by
+    ``join_black``: its bridges, ``2 * radius_px`` wide, cut the white back across each neck.
+    """
+    rim = math.ceil(radius_px)  # bridges ending in the core at the raster edge stay inside the array
+    joined = np.pad(ndimage.distance_transform_edt(~white) <= radius_px, rim)  # the white grown to the core's border
+    join_black(joined, radius_px)
+    return white & joined[rim:-rim, rim:-rim]
+
+
 def _holes(white: np.ndarray, x: np.ndarray, y: np.ndarray, p: NeuronsParams) -> list[Polygon]:
     gap_px, feature_px = radius_px(p.min_gap_mm), radius_px(p.min_feature_mm)
     white = opening(white, gap_px)
     if p.tissue == "gyri":  # drawn strokes are wide enough; converging sulci can pinch a gyrus
-        white = ~opening(~white, feature_px)
+        white = _bridge_necks(~opening(~white, feature_px), feature_px)
     join_black(white, feature_px)
     white = opening(white, gap_px)  # only turns white into black, so the black stays in one piece
     inner = inner_box(p.width_mm, p.height_mm, p.frame_mm)

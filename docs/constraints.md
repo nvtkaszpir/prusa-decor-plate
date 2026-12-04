@@ -188,7 +188,7 @@ The rule sets the same floor for both colours, but different physics binds each 
 
 ## 5. What this means for the project's validator
 
-`src/decor_plate/validate.py` has two validators. `validate_vector()` checks the exact geometry of the pattern (shapely, cut regions = holes plus the sheet outside the material polygons). `validate()` checks a boolean mask (True = material). The CLI requires both to pass before it writes any file. The constants live in `spec.py`: `SHEET_WIDTH_MM = 254`, `SHEET_HEIGHT_MM = 251`, `FRAME_MM = 5`, `MIN_FEATURE_MM = MIN_GAP_MM = 1.5`.
+`src/decor_plate/validate.py` has two validators. `validate_vector()` checks the exact geometry of the pattern (shapely, cut regions = holes plus the sheet outside the material polygons). `validate()` checks a boolean mask (True = material). The CLI requires both to pass before it writes any file. The constants live in `spec.py`: `SHEET_WIDTH_MM = 254`, `SHEET_HEIGHT_MM = 251`, `FRAME_MM = 5`, `MIN_FEATURE_MM = MIN_GAP_MM = 1.5`. The sheet size is the default of the CLI's `--sheet WxH` option; the frame and minimum widths are fixed.
 
 ### 5.1 What it checks today
 
@@ -198,7 +198,7 @@ The rule sets the same floor for both colours, but different physics binds each 
 | `vector_connectivity` | No cut region encloses material | Yes. Material is one piece tied to the frame (§4.3) |
 | `vector_min_feature` | Webs between cut regions ≥ 1.5 mm; dilating a region by 0.75 mm encloses nothing (no peninsula on a sub-1.5 mm neck); closing by 0.75 mm adds no thin tongue (convex corners ≥ ~63° tolerated) | Yes, exactly |
 | `vector_min_gap` | Every cut region erodes by 0.75 mm to exactly one piece | Yes. Catches slits, hairlines and white necks under 1.5 mm |
-| `dimensions` | Mask shape must equal `round(mm × dpi / 25.4)`, the renderer's rounding | A raster sanity check; the sheet size itself comes from `spec.py` (see gap 1) |
+| `dimensions` | Mask shape must equal `round(mm × dpi / 25.4)` for the `--sheet` size, the renderer's rounding | A raster sanity check; the sheet size itself comes from `--sheet`, default `spec.py` (see gap 1) |
 | `frame` | Every pixel whose centre lies within 5 mm of the edge must be material | Yes, to half a pixel |
 | `connectivity` | `ndimage.label` with **4-connectivity**. Material must be one component touching the edge | Yes. Diagonal-only contacts count as separate pieces, as §4.3 requires |
 | `coverage` | Material fraction inside the frame must be within `COVERAGE_RANGE` | **Project heuristic, not a contest rule.** It catches empty or solid designs |
@@ -211,7 +211,7 @@ The CLI's `--invert` only swaps output colours (material rendered white). Valida
 
 ### 5.2 Gaps and risks found
 
-1. **Still open: sheet height is fixed at 251.** `validate()` accepts `height_mm`, but the CLI lists `height_mm` in `SHEET_FIELDS` ("fixed by the contest rules; never exposed as options"). There is no way to render or validate at **241 mm**. If Prusa confirms 241, change `SHEET_HEIGHT_MM`, or expose a sheet-height option. Patterns built to fill the canvas should then simply regenerate. [INFERENCE]
+1. **Partly open: which sheet height is right.** The CLI's `--sheet WxH` option (default 254x251) generates and validates any sheet size, so `--sheet 254x241` renders the product-page size and bigger plates such as `--sheet 300x300` work the same way. Which height the contest wants is still unconfirmed; if Prusa confirms 241, change `SHEET_HEIGHT_MM`. [INFERENCE]
 2. **Closed: resolution limit of the width checks.** The raster opening still flags only widths 1–2 px under the minimum (a 1.45 mm bar can pass even at 600 dpi), but the exact `vector_min_feature` / `vector_min_gap` checks now catch such near misses. Drawing to 1.6 mm still gives margin against kerf and edge build-up. [INFERENCE]
 3. **Closed: frame band tolerance.** The raster band now covers every pixel centre within 5 mm, and `vector_frame` checks the border exactly; a 4.9 mm frame fails.
 4. **4- vs 8-connectivity: already correct.** Material uses 4-connectivity, so corner contacts are not bridges. Cut regions are 8-connected in the neck check, so corner-only contacts in gaps fail as necks.

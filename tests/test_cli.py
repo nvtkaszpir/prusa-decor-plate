@@ -80,6 +80,25 @@ def test_default_dpi_gives_exact_sheet_pixels() -> None:
     assert rasterize(_sheet(SHEET_WIDTH_MM, SHEET_HEIGHT_MM, "exact"), dpi).shape == (6275, 6350)
 
 
+@pytest.mark.parametrize("value", ["300", "300x", "x300", "10x300", "300x-1", "axb", "nanx300", "infx300"])
+def test_bad_sheet_rejected(value: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["carbon", "--sheet", value])
+    assert "--sheet" in capsys.readouterr().err
+
+
+def test_sheet_sets_generated_and_validated_size(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert build_parser().parse_args(["carbon"]).sheet == (SHEET_WIDTH_MM, SHEET_HEIGHT_MM)
+    argv = ["carbon", "--sheet", "300X320.5", "--out", str(tmp_path), "--dpi", "50", "--no-svg", "--no-preview"]
+    assert main(argv) == 0
+    assert "not the contest sheet" in capsys.readouterr().out
+    with Image.open(tmp_path / "carbon-plain.png") as image:
+        assert image.size == (round(300 / 25.4 * 50), round(320.5 / 25.4 * 50))
+    # The dimension check expects the chosen sheet, so a contest-sized pattern fails against it.
+    assert not _export(_sheet(SHEET_WIDTH_MM, SHEET_HEIGHT_MM, "small"), _export_args(tmp_path, "--sheet", "300x300"))
+    assert "[FAIL] dimensions" in capsys.readouterr().out
+
+
 def test_maze_rejects_impossible_params(tmp_path: Path) -> None:
     assert main(["maze", "--out", str(tmp_path), "--passage-mm", "1.0"]) == 2
     assert not any(tmp_path.iterdir())
@@ -214,6 +233,8 @@ def test_incremental_skips_unchanged_jobs(
     png.unlink()
     assert _incremental(tmp_path, monkeypatch, capsys, "--invert").split() == ["maze", "SKIP"]
     assert png.is_file()
+    # So does another sheet size.
+    assert _incremental(tmp_path, monkeypatch, capsys, "--invert", "--sheet", "300x300").split() == ["maze", "SKIP"]
 
 
 def test_prune_removes_outputs_of_vanished_jobs(tmp_path: Path) -> None:

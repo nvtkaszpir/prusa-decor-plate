@@ -20,7 +20,7 @@ from decor_plate.neurons import (
 )
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
@@ -264,6 +264,12 @@ def test_gyri_sulci_are_thin_long_white_lines() -> None:
     white = shapely.union_all(holes)
     for box in ((x0, y0, mx, my), (mx, y0, x1, my), (x0, my, mx, y1), (mx, my, x1, y1)):
         assert white.intersection(shapely.box(*box)).area > 0.05 * (mx - x0) * (my - y0)
+
+
+def test_gyri_sulcus_end_near_a_sulcus_keeps_a_wide_neck() -> None:
+    # Seed 0 on 300 x 300 mm has a sulcus end within 1.5 mm of the sulcus looping back to it; the
+    # black opening leaves that neck, so it must be bridged.
+    assert validate_vector(generated(NeuronsParams(tissue="gyri", width_mm=300.0, height_mm=300.0))).ok
 
 
 # --- connectome ---------------------------------------------------------------------------------

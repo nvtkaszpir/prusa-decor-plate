@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import math
 import os
 import sys
 from collections import Counter
@@ -17,11 +18,14 @@ from typing import Any, Literal, NamedTuple, get_args, get_origin, get_type_hint
 from decor_plate import cache
 from decor_plate.patterns import DESCRIPTIONS, PATTERNS
 from decor_plate.render import rasterize, save_gallery, save_png, save_preview, save_svg
-from decor_plate.spec import Pattern
+from decor_plate.spec import FRAME_MM, SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
 from decor_plate.validate import Report, validate, validate_vector
 
 SHEET_FIELDS = frozenset({"width_mm", "height_mm", "frame_mm", "min_feature_mm", "min_gap_mm"})
-"""Params fields fixed by the contest rules; never exposed as options."""
+"""Params fields never exposed as pattern options: the size comes from ``--sheet``, the rest are contest rules."""
+
+CONTEST_SHEET = (SHEET_WIDTH_MM, SHEET_HEIGHT_MM)
+"""Default ``--sheet``: the contest sheet (width, height) in mm."""
 
 MIN_VALIDATE_DPI = 300.0
 """Lowest ``--validate-dpi`` accepted; coarser rasters let clearly sub-minimum features through."""
@@ -36,6 +40,28 @@ def _validate_dpi(value: str) -> float:
     return dpi
 
 
+def _sheet(value: str) -> tuple[float, float]:
+    """Parse ``--sheet WIDTHxHEIGHT`` (mm), e.g. ``300x300``; each side must leave room inside the frame."""
+    w, sep, h = value.lower().partition("x")
+    try:
+        size = (float(w), float(h)) if sep else None
+    except ValueError:
+        size = None
+    if size is None or not all(math.isfinite(s) and s > 2 * FRAME_MM for s in size):
+        raise argparse.ArgumentTypeError(
+            f"expected WIDTHxHEIGHT in mm, each above {2 * FRAME_MM:g} (twice the frame), got {value!r}"
+        )
+    return size
+
+
+def _sheet_options(args: argparse.Namespace) -> dict[str, float]:
+    """Generator options for ``--sheet``; empty for the contest sheet, the params default."""
+    if args.sheet == CONTEST_SHEET:
+        return {}
+    width_mm, height_mm = args.sheet
+    return {"width_mm": width_mm, "height_mm": height_mm}
+
+
 _HELP = {float: "number", int: "integer", bool: "flag", str: "text"}
 
 
@@ -43,6 +69,14 @@ def _common_options() -> argparse.ArgumentParser:
     o = argparse.ArgumentParser(add_help=False)
     g = o.add_argument_group("output options")
     g.add_argument("--out", type=Path, default=Path("out"), metavar="DIR", help="output directory")
+    g.add_argument(
+        "--sheet",
+        type=_sheet,
+        default=CONTEST_SHEET,
+        metavar="WxH",
+        help=f"sheet size in mm, e.g. 300x300 (default: the {SHEET_WIDTH_MM:g}x{SHEET_HEIGHT_MM:g} contest sheet);"
+        f" the {FRAME_MM:g} mm frame and minimum widths stay fixed",
+    )
     g.add_argument(
         "--dpi", type=float, default=635.0, help="production PNG resolution (635 = 25 px/mm, exact sheet size)"
     )
@@ -177,9 +211,10 @@ def _generate(name: str, options: dict[str, Any]) -> Pattern | None:
         return None
 
 
-def _check(pattern: Pattern, dpi: float) -> Report:
-    """Raster checks against the contest sheet at ``dpi`` plus the exact vector checks, combined."""
-    raster = validate(rasterize(pattern, dpi), dpi)
+def _check(pattern: Pattern, dpi: float, sheet: tuple[float, float] = CONTEST_SHEET) -> Report:
+    """Raster checks against the ``sheet`` (width, height) mm at ``dpi`` plus the exact vector checks, combined."""
+    width_mm, height_mm = sheet
+    raster = validate(rasterize(pattern, dpi), dpi, width_mm=width_mm, height_mm=height_mm)
     vector = validate_vector(pattern)
     return Report(checks=raster.checks + vector.checks, warnings=raster.warnings + vector.warnings)
 
@@ -190,11 +225,13 @@ def _export(pattern: Pattern, args: argparse.Namespace) -> bool:
     files = _outputs(pattern.name, args)
     ok = True
     if not args.no_validate:
-        report = _check(pattern, args.validate_dpi)
+        report = _check(pattern, args.validate_dpi, args.sheet)
         print(report)
         ok = report.ok
     if args.invert:
         print(INVERT_NOTE)
+    if args.sheet != CONTEST_SHEET:
+        print(f"note: --sheet {args.sheet[0]:g}x{args.sheet[1]:g} mm, not the contest sheet")
     if not ok:
         for path in files:
             if path.is_file():
@@ -223,7 +260,7 @@ def _run_one(args: argparse.Namespace) -> int:
     options = {
         f.name: getattr(args, f.name) for f in dataclasses.fields(params_cls) if f.name not in SHEET_FIELDS
     }
-    pattern = _generate(args.command, options)
+    pattern = _generate(args.command, options | _sheet_options(args))
     if pattern is None:
         return 2
     return 0 if _export(pattern, args) else 1
@@ -231,7 +268,7 @@ def _run_one(args: argparse.Namespace) -> int:
 
 def _run_job(job: Job, args: argparse.Namespace) -> tuple[str, str, Pattern | None]:
     """Generate and export one job; return its stem, status and (renamed) pattern."""
-    pattern = _generate(job.name, job.options)
+    pattern = _generate(job.name, job.options | _sheet_options(args))
     if pattern is None:
         return job.stem or job.name, "ERROR", None
     pattern = dataclasses.replace(pattern, name=job.stem or job.name)
@@ -262,7 +299,7 @@ def _outputs(stem: str, args: argparse.Namespace) -> list[Path]:
 
 def _job_key(job: Job, args: argparse.Namespace) -> str:
     settings = {k: getattr(args, k) for k in cache.OUTPUT_SETTINGS}
-    return cache.job_key(PATTERNS[job.name][1].__module__, job.options, settings)
+    return cache.job_key(PATTERNS[job.name][1].__module__, job.options | _sheet_options(args), settings)
 
 
 def _prune(args: argparse.Namespace, manifest: dict[str, str], stems: set[str]) -> None:

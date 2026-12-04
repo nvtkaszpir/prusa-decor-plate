@@ -27,21 +27,24 @@ Styles (a sensor angle smaller than the rotation angle gives reticulated network
   periodic grid: a loop through every ring, linked to the neighbouring rings;
 * ``dense_mesh`` - many agents, a short sensor reach and a fast-decaying trail: a fine mesh.
 
-``vein_mm`` also sets the scale: one grid cell is ``vein_mm / 3``.
+``vein_mm`` also sets the scale: one grid cell is ``vein_mm / 3``, and the grid spans the inner
+rectangle of whatever sheet is asked for.
 
 From trail to stencil: the trail is smoothed, upsampled ``UPSAMPLE`` times and thresholded at a
 fraction of its upper percentile (food spots ignored); white pockets narrower than ``POCKET_VEINS``
 veins are filled and specks dropped, and the mask is thinned to a one-pixel skeleton (Zhang & Suen,
 "A fast parallel algorithm for thinning digital patterns", CACM 27(3), 1984,
-https://doi.org/10.1145/357994.358023).  The skeleton is traced into chains between junctions and
-dead ends (with m-adjacency, so staircase corners are not false junctions); dead-end spurs shorter
-than ``SPUR_VEINS`` vein widths are pruned unless they reach food, and the other dead ends are
-joined to a chain less than ``GAP_VEINS`` vein widths away (closing breaks in faint veins).  Each
-chain is smoothed and buffered round to ``vein_mm`` (wider where the trail is strongest, as the main
-tubes of a real slime mould thicken), and the food nodes are added as disks.
+https://doi.org/10.1145/357994.358023) with periodic padding, so veins cut by the frame keep their
+skeleton up to it.  The skeleton is traced into chains between junctions and dead ends (with
+m-adjacency, so staircase corners are not false junctions); dead-end spurs shorter than
+``SPUR_VEINS`` vein widths are pruned unless they reach food, and the other dead ends are joined to a
+chain less than ``GAP_VEINS`` vein widths away (closing breaks in faint veins).  Each chain is
+smoothed and buffered round to ``vein_mm`` (wider where the trail is strongest, as the main tubes of
+a real slime mould thicken), a chain ending on the grid's edge runs on into the frame at full width,
+and the food nodes are added as disks.
 
-The 254 x 251 mm sheet is covered edge to edge by one continuous network (the periodic simulation
-has no centre), as rule 4.4 asks; no motif is isolated.
+The sheet is covered edge to edge by one continuous network (the periodic simulation has no centre),
+as rule 4.4 asks; no motif is isolated.
 
 Why the contest rules hold:
 
@@ -166,6 +169,10 @@ POCKET_VEINS = 1.5
 
 SPECK_VEINS = 9.0
 """Vein-mask specks and black islands smaller than this many square vein widths are dropped."""
+
+WRAP_VEINS = 4.0
+"""Vein widths of periodic padding around the vein mask while thinning, so a vein crossing the inner
+rectangle's edge keeps its skeleton up to the edge instead of shrinking back from it like a free end."""
 
 SPUR_VEINS = 5.0
 """Dead-end skeleton spurs shorter than this many vein widths are pruned."""
@@ -396,7 +403,9 @@ def _fill_small(mask: np.ndarray, area: float) -> np.ndarray:
 def _skeleton(trail: np.ndarray, threshold: float, near_food: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Vein skeleton on the thinning grid and the smoothed, upsampled trail it was taken from.
 
-    The threshold ignores the food spots, whose attractant far outweighs the agents' trail.
+    The threshold ignores the food spots, whose attractant far outweighs the agents' trail.  The mask
+    is thinned with ``WRAP_VEINS`` of periodic padding (the simulation is periodic), so veins that
+    cross the edge of the grid keep their skeleton all the way to it.
     """
     field = ndimage.gaussian_filter(trail, SMOOTH_CELLS, mode="wrap")
     field = ndimage.zoom(field, UPSAMPLE, order=1, grid_mode=True, mode="grid-wrap")
@@ -404,7 +413,9 @@ def _skeleton(trail: np.ndarray, threshold: float, near_food: np.ndarray) -> tup
     veins = field > threshold * np.percentile(field[~near_food], THRESHOLD_PERCENTILE)
     veins = _fill_small(veins, math.pi / 4 * (POCKET_VEINS * px_per_vein) ** 2)
     veins = ~_fill_small(~veins, SPECK_VEINS * px_per_vein**2)
-    return _thin(veins), field
+    pad = math.ceil(WRAP_VEINS * px_per_vein)
+    h, w = veins.shape
+    return _thin(np.pad(veins, pad, mode="wrap"))[pad : pad + h, pad : pad + w], field
 
 
 def _trace(skeleton: np.ndarray, near_food: np.ndarray, spur_px: float, gap_px: float) -> list[np.ndarray]:
@@ -413,6 +424,7 @@ def _trace(skeleton: np.ndarray, near_food: np.ndarray, spur_px: float, gap_px: 
     A chain ending at a dead end that is shorter than ``spur_px`` pixels (and whose end is not near
     food) is a spur and is dropped.  Every remaining dead end within ``gap_px`` of another chain is
     joined to that chain's nearest pixel by a two-pixel chain, closing the breaks of faint veins.
+    Ends on the grid's edge are where a vein runs on into the frame: they are neither spurs nor gaps.
     """
     h, w = skeleton.shape
     links = _LINKS[_codes(skeleton)].ravel()
@@ -421,6 +433,10 @@ def _trace(skeleton: np.ndarray, near_food: np.ndarray, spur_px: float, gap_px: 
     degree = _POPCOUNT[links]
     offsets = [dy * w + dx for dy, dx in _NEIGHBOURS]
     food = near_food.ravel()
+    edge = np.ones((h, w), bool)
+    edge[1:-1, 1:-1] = False
+    edge = edge.ravel()
+    dead = (degree == 1) & ~edge
 
     def neighbours(i: int) -> list[int]:
         m = int(links[i])
@@ -453,7 +469,7 @@ def _trace(skeleton: np.ndarray, near_food: np.ndarray, spur_px: float, gap_px: 
             chains.append(walk(start, neighbours(start)[0], start))
 
     def spur(path: list[int]) -> bool:
-        ends = [i for i in (path[0], path[-1]) if degree[i] == 1 and not food[i]]
+        ends = [i for i in (path[0], path[-1]) if dead[i] and not food[i]]
         return bool(ends) and len(path) < spur_px
 
     kept = [np.array(path) for path in chains if not spur(path)]
@@ -466,7 +482,7 @@ def _trace(skeleton: np.ndarray, near_food: np.ndarray, spur_px: float, gap_px: 
     gaps = []
     for i, chain in enumerate(kept):
         for end in (int(chain[0]), int(chain[-1])):
-            if degree[end] != 1:
+            if not dead[end]:
                 continue
             here = np.array([end // w, end % w])
             near = [j for j in tree.query_ball_point(here, gap_px) if owner[j] != i]
@@ -494,7 +510,11 @@ def _smooth(points: np.ndarray, closed: bool) -> np.ndarray:
 
 
 def _veins(chains: list[np.ndarray], field: np.ndarray, p: PhysarumParams) -> np.ndarray:
-    """Round-buffered vein polygons (mm) of the traced chains, wider where the trail is stronger."""
+    """Round-buffered vein polygons (mm) of the traced chains, wider where the trail is stronger.
+
+    An open chain ending on the grid's edge is carried one buffer radius past the inner rectangle, so
+    its full width runs into the frame instead of a round cap meeting it on a narrow neck.
+    """
     if not chains:
         return np.empty(0, object)
     x0, y0, x1, y1 = inner_bounds(p.width_mm, p.height_mm, p.frame_mm)
@@ -506,12 +526,37 @@ def _veins(chains: list[np.ndarray], field: np.ndarray, p: PhysarumParams) -> np
     factor = np.ones(len(chains))
     for least, width in TAPER:
         factor[relative >= least] = width
+    radius = p.vein_mm * factor / 2 + FILLET_MARGIN_MM
+    box = (x0, y0, x1, y1)
     lines = []
-    for c in chains:
+    for c, r in zip(chains, radius):
         pixels = np.stack([c % w, c // w], axis=1).astype(float)  # (col, row)
-        lines.append(shapely.LineString(np.array([x0, y0]) + (_smooth(pixels, c[0] == c[-1]) + 0.5) * scale))
+        closed = c[0] == c[-1]
+        line = np.array([x0, y0]) + (_smooth(pixels, closed) + 0.5) * scale
+        if not closed:  # a repeated point (end off the edge) is harmless and dropped by simplify
+            line = np.vstack([_beyond_edge(line[0], pixels[0], (w, h), box, r), line,
+                              _beyond_edge(line[-1], pixels[-1], (w, h), box, r)])
+        lines.append(shapely.LineString(line))
     lines = shapely.simplify(np.array(lines, object), SIMPLIFY_PX * scale.min())
-    return shapely.buffer(lines, p.vein_mm * factor / 2 + FILLET_MARGIN_MM, quad_segs=QUAD_SEGS)
+    return shapely.buffer(lines, radius, quad_segs=QUAD_SEGS)
+
+
+def _beyond_edge(
+    point: np.ndarray, pixel: np.ndarray, size: tuple[int, int], box: tuple[float, float, float, float], reach: float
+) -> np.ndarray:
+    """``point`` (mm) moved ``reach`` past every edge of the inner ``box`` its ``pixel`` (col, row) lies on."""
+    (col, row), (w, h) = pixel, size
+    x0, y0, x1, y1 = box
+    out = point.copy()
+    if col == 0:
+        out[0] = x0 - reach
+    elif col == w - 1:
+        out[0] = x1 + reach
+    if row == 0:
+        out[1] = y0 - reach
+    elif row == h - 1:
+        out[1] = y1 + reach
+    return out
 
 
 def _connect(black: shapely.Geometry, food: shapely.Geometry, radius_mm: float, speck_mm2: float) -> shapely.Geometry:

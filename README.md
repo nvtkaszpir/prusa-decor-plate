@@ -41,25 +41,27 @@ uv run decor-plate maze --seed 7
 uv run decor-plate voronoi --cell-mm 12
 uv run decor-plate all            # every pattern with defaults, plus out/gallery.png (runs at nice 19)
 uv run decor-plate all --variants --jobs 8 --only maze,fractal  # also every choice variant, 8 in parallel
+uv run decor-plate all --sheet 300x300 --out out/300x300  # every pattern for a bigger 300 x 300 mm plate
 uv run decor-plate --help         # list the patterns
 uv run decor-plate maze --help    # options of one pattern, with their defaults
 python -m decor_plate carbon
 ```
 
 Each pattern is a subcommand; `uv run decor-plate <pattern> --help` lists that pattern's own options
-(derived from its parameters, with defaults). The sheet size, frame and minimum widths are fixed to the
-contest values. Options common to every subcommand:
+(derived from its parameters, with defaults). The frame and minimum widths are fixed to the contest values;
+the sheet size defaults to the contest sheet and can be changed with `--sheet`. Options common to every subcommand:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--out DIR` | `out` | Output directory |
+| `--sheet WxH` | `254x251` | Sheet size in mm (width x height), e.g. `--sheet 300x300` for a bigger plate; each side must exceed twice the 5 mm frame. Patterns are generated for and validated against this size; any other size than the contest sheet prints `note: --sheet ... not the contest sheet` |
 | `--dpi` | `635` | Production PNG resolution (25 px/mm: the sheet is exactly 6350 x 6275 px, the frame 125 px) |
 | `--validate-dpi` | `300` | Resolution used for the raster checks; values below 300 are rejected |
 | `--invert` | off | Material white, gaps black (the report then prints `note: --invert, material is WHITE in the files`) |
 | `--no-validate` / `--no-preview` / `--no-svg` | off | Skip a step |
 | `--preview-width` | `2400` | Preview width (px) |
 
-Every pattern is validated (raster checks at `--validate-dpi` against the 254 x 251 mm contest sheet, plus exact
+Every pattern is validated (raster checks at `--validate-dpi` against the `--sheet` size, 254 x 251 mm by default, plus exact
 vector checks of the geometry) before anything is written: a pattern that fails gets no PNG, SVG or preview, the
 report lists the files not written, and stale outputs of the same name are removed.
 
@@ -474,7 +476,7 @@ the material polygons):
 
 Raster checks, on the pattern rasterized at `--validate-dpi` (at least 300):
 
-- `dimensions`: raster matches 254 x 251 mm with the renderer's rounding.
+- `dimensions`: raster matches the `--sheet` size (254 x 251 mm by default) with the renderer's rounding.
 - `frame`: every pixel whose centre lies within 5 mm of the edge is material.
 - `connectivity`: material is a single 4-connected component touching the edge (diagonal contact is not a bridge).
 - `coverage`: material fraction inside the frame within the project's sanity range (not a contest rule).
