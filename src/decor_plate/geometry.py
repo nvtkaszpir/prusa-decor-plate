@@ -4,7 +4,9 @@ A hole-field pattern is the 5 mm frame plus one solid inner rectangle (material)
 ``holes``. It satisfies the contest rules by construction when every hole is:
 
 * simply connected (no interior rings) -> no material island can sit inside a hole;
-* a morphological opening with a disk of radius >= ``min_gap / 2`` -> every gap is wide enough;
+* a union of disks of radius >= ``min_gap / 2`` grown from one connected eroded core -> every gap is
+  wide enough (``open_holes`` dilates each core on its own: cores closer than ``2 * radius`` would
+  otherwise fuse back into one hole through a waist narrower than the disk);
 * separated from every other hole by >= ``min_feature`` -> every material bridge is wide enough
   (tiling/stroke widths separate different source regions; ``open_holes`` separates the pieces
   one region splits into when its opening pinches it apart).
@@ -23,7 +25,7 @@ from shapely import box
 from shapely.geometry import Polygon as ShapelyPolygon
 from shapely.geometry.base import BaseGeometry
 
-from decor_plate.spec import Pattern, Polygon
+from decor_plate.spec import MIN_GAP_MM, Pattern, Polygon
 
 FILLET_MARGIN_MM = 0.02
 """Extra fillet radius: buffer arcs are polygonal approximations that sit slightly inside the true disk."""
@@ -39,6 +41,9 @@ CLOSING_QUAD_SEGS = 16
 
 MATERIAL_CORNER_MM = 0.25
 """Radius that rounds sharp convex material corners (hole concave corners); far below any min feature."""
+
+BOUNDS_TOLERANCE_MM = 1e-6
+"""How far a hole vertex may sit outside the inner rectangle in ``hole_pattern`` (float noise only)."""
 
 
 def rect(x0: float, y0: float, x1: float, y1: float) -> Polygon:
@@ -76,9 +81,23 @@ def _parts(geom: BaseGeometry) -> list[ShapelyPolygon]:
     return [g for g in getattr(geom, "geoms", ()) if isinstance(g, ShapelyPolygon) and not g.is_empty]
 
 
+COORD_GRID_MM = 1e-4
+"""Coordinates are rounded to this grid (4 decimals)."""
+
+
 def coords(poly: ShapelyPolygon) -> Polygon:
-    """Exterior ring as rounded ``(x, y)`` tuples without the repeated closing point."""
-    return tuple((round(x, 4), round(y, 4)) for x, y in poly.exterior.coords[:-1])
+    """Exterior ring as rounded ``(x, y)`` tuples without the repeated closing point.
+
+    Rounding two vertices that lie closer than the grid can swap their order and fold the ring into a
+    zero-width spike (a self-intersecting polygon); such rings are snapped onto the grid with
+    ``shapely.set_precision`` instead, keeping the largest resulting part (moves points by <= 0.1 um).
+    """
+    rounded = tuple((round(x, 4), round(y, 4)) for x, y in poly.exterior.coords[:-1])
+    if len(rounded) < 3 or ShapelyPolygon(rounded).is_valid:
+        return rounded
+    snapped = shapely.set_precision(ShapelyPolygon(poly.exterior), COORD_GRID_MM)
+    largest = max(_parts(snapped), key=lambda p: p.area)
+    return tuple((round(x, 4), round(y, 4)) for x, y in largest.exterior.coords[:-1])
 
 
 def _order_key(poly: ShapelyPolygon) -> tuple[float, float, float]:
@@ -86,11 +105,17 @@ def _order_key(poly: ShapelyPolygon) -> tuple[float, float, float]:
     return (-poly.area, c.x, c.y)
 
 
+def _grow_cores(core: BaseGeometry, radius_mm: float) -> list[ShapelyPolygon]:
+    """Dilate every connected part of an eroded ``core`` on its own, so lobes never fuse through a thin waist."""
+    return [part.buffer(radius_mm, quad_segs=QUAD_SEGS) for part in _parts(core)]
+
+
 def _separate(pieces: list[ShapelyPolygon], *, radius_mm: float, min_feature_mm: float) -> list[ShapelyPolygon]:
     """Trim pieces of one opened region until every pair is >= ``min_feature_mm`` apart.
 
-    The smaller piece of a close pair loses everything within ``min_feature_mm`` of the larger one
-    and is re-opened with ``radius_mm`` so it stays wide enough.
+    The smaller piece of a close (or overlapping) pair loses everything within ``min_feature_mm`` of
+    the larger one and is re-opened with ``radius_mm``, each remaining core on its own, so it stays
+    wide enough.
     """
     pieces = sorted(pieces, key=_order_key)
     while True:
@@ -104,27 +129,42 @@ def _separate(pieces: list[ShapelyPolygon], *, radius_mm: float, min_feature_mm:
         i, j = close  # sorted by area desc, so pieces[i] is the larger one
         larger, smaller = pieces[i], pieces[j]
         trimmed = smaller.difference(larger.buffer(min_feature_mm + FILLET_MARGIN_MM, quad_segs=QUAD_SEGS))
-        reopened = trimmed.buffer(-radius_mm).buffer(radius_mm, quad_segs=QUAD_SEGS)
-        pieces = sorted(pieces[:j] + pieces[j + 1 :] + _parts(reopened), key=_order_key)
+        reopened = _grow_cores(trimmed.buffer(-radius_mm), radius_mm)
+        pieces = sorted(pieces[:j] + pieces[j + 1 :] + reopened, key=_order_key)
 
 
 def open_holes(
-    shapes: Iterable[BaseGeometry], *, inset_mm: float, radius_mm: float, min_feature_mm: float
+    shapes: Iterable[BaseGeometry],
+    *,
+    inset_mm: float,
+    radius_mm: float,
+    min_feature_mm: float,
+    min_gap_mm: float = MIN_GAP_MM,
 ) -> list[Polygon]:
     """Turn candidate white regions into rule-abiding holes.
 
     Each shape is shrunk by ``inset_mm`` and then opened with a disk of ``radius_mm`` (erode, dilate),
-    which rounds its corners and drops parts narrower than ``2 * radius_mm``. It is then closed with a
-    disk of ``MATERIAL_CORNER_MM`` (dilate, erode), which rounds the hole's concave corners, i.e. the
-    sharp convex corners of the surrounding material, so rasterized material tips never hang on by a
-    diagonal-only pixel. When the opening splits a shape into several pieces, they are trimmed to stay
-    >= ``min_feature_mm`` apart. Interior rings are dropped (filled as cut) so no material island can
-    remain inside a hole.
+    which rounds its corners and drops parts narrower than ``2 * radius_mm``. Every connected part of
+    the eroded shape is dilated on its own: lobes joined only through a waist narrower than the disk
+    come back as separate pieces instead of one hole with a sub-minimum white neck. Pieces closer than
+    ``min_feature_mm`` (overlapping lobes included) are trimmed apart, which leaves a black bridge of at
+    least ``min_feature_mm`` where the waist was. Each piece is then closed with a disk of
+    ``MATERIAL_CORNER_MM`` (dilate, erode), which rounds the hole's concave corners, i.e. the sharp
+    convex corners of the surrounding material, so rasterized material tips never hang on by a
+    diagonal-only pixel. Interior rings are dropped (filled as cut) so no material island can remain
+    inside a hole.
+
+    Raises ``ValueError`` when ``radius_mm < min_gap_mm / 2``: the opening could not guarantee the gap.
     """
+    if radius_mm < min_gap_mm / 2:
+        raise ValueError(
+            f"opening radius {radius_mm:g} mm is below half the min gap {min_gap_mm:g} mm; "
+            f"use radius_mm >= {min_gap_mm / 2:g} (e.g. fillet_radius(corner_mm, min_gap_mm))"
+        )
     holes: list[Polygon] = []
     for shape in shapes:
-        opened = shape.buffer(-(inset_mm + radius_mm), join_style="mitre").buffer(radius_mm, quad_segs=QUAD_SEGS)
-        pieces = _parts(opened)
+        core = shape.buffer(-(inset_mm + radius_mm), join_style="mitre")
+        pieces = _grow_cores(core, radius_mm)
         if len(pieces) > 1:
             pieces = _separate(pieces, radius_mm=radius_mm, min_feature_mm=min_feature_mm)
         for piece in pieces:
@@ -134,14 +174,33 @@ def open_holes(
 
 
 def cells_to_holes(
-    cells: Iterable[BaseGeometry], *, line_mm: float, radius_mm: float, min_feature_mm: float
+    cells: Iterable[BaseGeometry],
+    *,
+    line_mm: float,
+    radius_mm: float,
+    min_feature_mm: float,
+    min_gap_mm: float = MIN_GAP_MM,
 ) -> list[Polygon]:
-    """Holes from a tiling: each cell is inset by half the border line, so neighbours stay ``line_mm`` apart."""
-    return open_holes(cells, inset_mm=line_mm / 2, radius_mm=radius_mm, min_feature_mm=min_feature_mm)
+    """Holes from a tiling: each cell is inset by half the border line, so neighbours stay ``line_mm`` apart.
+
+    Raises ``ValueError`` when ``line_mm < min_feature_mm``: the borders would be too thin to keep.
+    """
+    if line_mm < min_feature_mm:
+        raise ValueError(
+            f"border line_mm {line_mm:g} is thinner than min_feature {min_feature_mm:g} mm; use line_mm >= {min_feature_mm:g}"
+        )
+    return open_holes(
+        cells, inset_mm=line_mm / 2, radius_mm=radius_mm, min_feature_mm=min_feature_mm, min_gap_mm=min_gap_mm
+    )
 
 
 def strokes_to_holes(
-    strokes: BaseGeometry, inner: ShapelyPolygon, *, radius_mm: float, min_feature_mm: float
+    strokes: BaseGeometry,
+    inner: ShapelyPolygon,
+    *,
+    radius_mm: float,
+    min_feature_mm: float,
+    min_gap_mm: float = MIN_GAP_MM,
 ) -> list[Polygon]:
     """Holes from a stroke network: the white regions are the parts of ``inner`` not covered by ``strokes``.
 
@@ -149,7 +208,11 @@ def strokes_to_holes(
     so white regions may touch the inner rectangle's edge.
     """
     return open_holes(
-        _parts(inner.difference(strokes)), inset_mm=0.0, radius_mm=radius_mm, min_feature_mm=min_feature_mm
+        _parts(inner.difference(strokes)),
+        inset_mm=0.0,
+        radius_mm=radius_mm,
+        min_feature_mm=min_feature_mm,
+        min_gap_mm=min_gap_mm,
     )
 
 
@@ -196,8 +259,21 @@ def hole_pattern(
     name: str,
     meta: dict[str, object],
 ) -> Pattern:
-    """Frame + solid inner rectangle as material, minus ``holes`` (all inside the inner rectangle)."""
+    """Frame + solid inner rectangle as material, minus ``holes`` (all inside the inner rectangle).
+
+    Raises ``ValueError`` when a hole vertex lies outside the inner rectangle (beyond ``BOUNDS_TOLERANCE_MM``).
+    """
     x0, y0, x1, y1 = inner_bounds(width_mm, height_mm, frame_mm)
+    holes = tuple(holes)
+    if holes:
+        xy = np.concatenate([np.asarray(h, dtype=float).reshape(-1, 2) for h in holes])
+        lo, hi = xy.min(axis=0), xy.max(axis=0)
+        tol = BOUNDS_TOLERANCE_MM
+        if lo[0] < x0 - tol or lo[1] < y0 - tol or hi[0] > x1 + tol or hi[1] > y1 + tol:
+            raise ValueError(
+                f"{name}: holes span x {lo[0]:g}..{hi[0]:g}, y {lo[1]:g}..{hi[1]:g} mm, reaching into the "
+                f"{frame_mm:g} mm frame; clip them to inner_box(...) = [{x0:g}, {x1:g}] x [{y0:g}, {y1:g}] mm"
+            )
     polygons = (*frame_rects(width_mm, height_mm, frame_mm), rect(x0, y0, x1, y1))
     return Pattern(
         width_mm=width_mm,
@@ -205,5 +281,5 @@ def hole_pattern(
         polygons=tuple(polygons),
         name=name,
         meta=meta,
-        holes=tuple(holes),
+        holes=holes,
     )

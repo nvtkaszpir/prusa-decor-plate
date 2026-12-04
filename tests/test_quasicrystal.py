@@ -13,7 +13,7 @@ from decor_plate.geometry import inner_box
 from decor_plate.quasicrystal import FOLDS, MAX_THRESHOLD, QuasicrystalParams, field, generate
 from decor_plate.render import MM_PER_INCH, rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
@@ -213,6 +213,18 @@ def test_infeasible_params_raise(override: dict[str, object], message: str) -> N
 @pytest.mark.parametrize("params", VARIANTS + EXTRA_VARIANTS)
 def test_small_sheet_passes_validation(params: QuasicrystalParams) -> None:
     report = validate(rasterize(generated(params), 200), 200, width_mm=SMALL["width_mm"], height_mm=SMALL["height_mm"])
+    assert report.ok, str(report)
+
+
+@pytest.mark.parametrize("params", VARIANTS + EXTRA_VARIANTS)
+def test_small_sheet_passes_vector_validation(params: QuasicrystalParams) -> None:
+    report = validate_vector(generated(params))
+    assert report.ok, str(report)
+
+
+@pytest.mark.parametrize("params", [QuasicrystalParams(symmetry=s, render=r) for s in SYMMETRIES for r in RENDERS])
+def test_default_sheet_passes_vector_validation(params: QuasicrystalParams) -> None:
+    report = validate_vector(generated(params))
     assert report.ok, str(report)
 
 

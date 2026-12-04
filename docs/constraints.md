@@ -188,29 +188,38 @@ The rule sets the same floor for both colours, but different physics binds each 
 
 ## 5. What this means for the project's validator
 
-`src/decor_plate/validate.py` works on a boolean mask (True = material). The constants live in `spec.py`: `SHEET_WIDTH_MM = 254`, `SHEET_HEIGHT_MM = 251`, `FRAME_MM = 5`, `MIN_FEATURE_MM = MIN_GAP_MM = 1.5`.
+`src/decor_plate/validate.py` has two validators. `validate_vector()` checks the exact geometry of the pattern (shapely, cut regions = holes plus the sheet outside the material polygons). `validate()` checks a boolean mask (True = material). The CLI requires both to pass before it writes any file. The constants live in `spec.py`: `SHEET_WIDTH_MM = 254`, `SHEET_HEIGHT_MM = 251`, `FRAME_MM = 5`, `MIN_FEATURE_MM = MIN_GAP_MM = 1.5`.
 
 ### 5.1 What it checks today
 
 | Check | Implementation | Matches rule? |
 |---|---|---|
-| `dimensions` | Mask shape must equal `round(mm × px/mm)` for 254 × 251 | Yes, against the contest number (see gap 1) |
-| `frame` | Every pixel in a border band of `floor(5 mm × px/mm) − 1` px must be material | Yes. The band is 1 px narrower than 5 mm (about 4.9 mm at 300 dpi), a rasterisation tolerance |
-| `connectivity` | `ndimage.label` with its default **4-connectivity**. One component must touch the edge, and every other material component is reported as an island. Cut regions are not required to be connected | Yes. Diagonal-only contacts count as separate pieces, as §4.3 requires |
-| `coverage` | Material fraction inside the frame must be within **5–95 %** | **Project heuristic, not a contest rule.** It catches empty or solid designs |
-| `min_feature` / `min_gap` | Morphological **opening** with a disc of radius `1.5/2 mm − 0.5 px`, on material and on its inverse. Leftover pixels thicker than `max(0.3 r, 1 px)` are violations, which excuses corner wedges. Outside the sheet is padded as material | Yes, on both colours. Necks under 1.5 mm in a bridge fail `min_feature` |
+| `vector_frame` | No cut region enters the 5 mm border band | Yes, exactly (0.1 µm tolerance) |
+| `vector_connectivity` | No cut region encloses material | Yes. Material is one piece tied to the frame (§4.3) |
+| `vector_min_feature` | Webs between cut regions ≥ 1.5 mm; dilating a region by 0.75 mm encloses nothing (no peninsula on a sub-1.5 mm neck); closing by 0.75 mm adds no thin tongue (convex corners ≥ ~63° tolerated) | Yes, exactly |
+| `vector_min_gap` | Every cut region erodes by 0.75 mm to exactly one piece | Yes. Catches slits, hairlines and white necks under 1.5 mm |
+| `dimensions` | Mask shape must equal `round(mm × dpi / 25.4)`, the renderer's rounding | A raster sanity check; the sheet size itself comes from `spec.py` (see gap 1) |
+| `frame` | Every pixel whose centre lies within 5 mm of the edge must be material | Yes, to half a pixel |
+| `connectivity` | `ndimage.label` with **4-connectivity**. Material must be one component touching the edge | Yes. Diagonal-only contacts count as separate pieces, as §4.3 requires |
+| `coverage` | Material fraction inside the frame must be within `COVERAGE_RANGE` | **Project heuristic, not a contest rule.** It catches empty or solid designs |
+| `min_feature` / `min_gap` | Morphological **opening** with a disc of radius `1.5/2 mm − 0.5 px`, on material and on its inverse, judged by four criteria: thick residue (> `max(0.3 r, 1 px)`), reach (hairlines, slits, tethers, pinholes), topology (residue joining two opposite-colour regions) and necks (a component not eroding to exactly one core) | Yes, on both colours, to 1–2 px; the vector checks are the exact ones |
+| `uniformity` | **Warning only**: a 4 × 4 tile of the inner area with a material fraction outside `UNIFORMITY_RANGE` | Advisory proxy for "all-over" (§4.5) |
+
+`--validate-dpi` must be at least 300. The production PNG defaults to 635 dpi (25 px/mm), so it is exactly 6350 × 6275 px; the SVG is the cut-safe, authoritative file (overlapping cut shapes dissolved, no background rectangle). `geometry.open_holes` splits holes at sub-minimum white necks instead of letting them through.
 
 The CLI's `--invert` only swaps output colours (material rendered white). Validation always treats the frame colour as material, which is the correct reading of §4.3.
 
 ### 5.2 Gaps and risks found
 
-1. **Sheet height is fixed at 251.** `validate()` accepts `height_mm`, but the CLI lists `height_mm` in `SHEET_FIELDS` ("fixed by the contest rules; never exposed as options"). There is no way to render or validate at **241 mm**. If Prusa confirms 241, change `SHEET_HEIGHT_MM`, or expose a sheet-height option. Patterns built to fill the canvas should then simply regenerate. [INFERENCE]
-2. **Resolution limit of the width checks.** As the module docstring says, the opening flags only widths more than about 1 px under the minimum. At the default `--validate-dpi 300` that is about ≤ 1.42 mm, so a 1.45 mm feature passes. Prusa's rule has no tolerance. Consider validating final submissions at 600 dpi, or drawing to 1.6 mm, for margin against kerf and edge build-up. [INFERENCE]
-3. **Frame band tolerance.** The `− 1` px means a frame drawn at about 4.9 mm passes. The generators should keep drawing a full 5 mm. [INFERENCE]
-4. **4- vs 8-connectivity: already correct.** Material uses 4-connectivity, so corner contacts are not bridges. Corner-only contacts in *gaps* would leave a residue in the `min_gap` opening, and are flagged when wide enough. No change needed.
-5. **The "repeating / covers the whole area" rule is not checked.** That is reasonable, since it is a judgement call. A cheap proxy would be coverage per tile (say 8 × 8 cells within some range) to catch centred-logo or empty-quadrant designs. Not required. [INFERENCE]
-6. **Coverage 5–95 % is arbitrary.** For stencil stiffness and visible contrast, something like 20–80 % is a more realistic design target. Keep the check as a sanity bound and don't present it as a contest rule. [INFERENCE]
+1. **Still open: sheet height is fixed at 251.** `validate()` accepts `height_mm`, but the CLI lists `height_mm` in `SHEET_FIELDS` ("fixed by the contest rules; never exposed as options"). There is no way to render or validate at **241 mm**. If Prusa confirms 241, change `SHEET_HEIGHT_MM`, or expose a sheet-height option. Patterns built to fill the canvas should then simply regenerate. [INFERENCE]
+2. **Closed: resolution limit of the width checks.** The raster opening still flags only widths 1–2 px under the minimum (a 1.45 mm bar can pass even at 600 dpi), but the exact `vector_min_feature` / `vector_min_gap` checks now catch such near misses. Drawing to 1.6 mm still gives margin against kerf and edge build-up. [INFERENCE]
+3. **Closed: frame band tolerance.** The raster band now covers every pixel centre within 5 mm, and `vector_frame` checks the border exactly; a 4.9 mm frame fails.
+4. **4- vs 8-connectivity: already correct.** Material uses 4-connectivity, so corner contacts are not bridges. Cut regions are 8-connected in the neck check, so corner-only contacts in gaps fail as necks.
+5. **Partly open: the "repeating / covers the whole area" rule.** It is a judgement call, so it stays advisory: the `uniformity` check prints a `[WARN]` for 4 × 4 tiles out of range (centred-logo or empty-quadrant designs) but never fails. [INFERENCE]
+6. **Coverage range is arbitrary.** For stencil stiffness and visible contrast, something like 20–80 % is a more realistic design target. Keep the check as a sanity bound and don't present it as a contest rule. [INFERENCE]
 7. **Sheet outline.** Notches, rounded corners and the handle aren't modelled. That is fine, because the rule specifies a rectangle. [INFERENCE]
+8. **Closed: necks and hairlines.** Material peninsulas on sub-1.5 mm necks, thin tongues, white necks between wide gaps and hairline slits used to slip through the opening; the vector checks and the raster reach/topology/neck criteria now fail them.
+9. **Closed: dimension tautology.** `dimensions` used to compare the mask with itself in effect; the raster is now checked against the renderer's rounding and the vector checks use the sheet in mm directly.
 
 ---
 

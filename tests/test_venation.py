@@ -11,7 +11,7 @@ from decor_plate import venation
 from decor_plate.geometry import fillet_radius, inner_box, separated
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 from decor_plate.venation import VenationParams, generate, min_size
 
 TOL = 1e-3
@@ -59,6 +59,14 @@ def test_default_validates_on_full_sheet() -> None:
         "holes": len(pattern.holes),
     }
     report = validate(rasterize(pattern, 200), 200)
+    assert report.ok, str(report)
+
+
+@pytest.mark.parametrize(("style", "seed"), [("open", 0), ("closed", 0), ("closed", 3)])
+def test_vein_networks_pass_the_vector_check_on_full_sheet(style: str, seed: int) -> None:
+    # Many-vertex vein outlines used to make the min-feature buffer sprout sub-micron pockets, and
+    # closed seed 3 had a vein tip overlapping another vein's end in a 1.29 mm waist.
+    report = validate_vector(generate(VenationParams(style=style, seed=seed)))
     assert report.ok, str(report)
 
 

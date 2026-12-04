@@ -30,6 +30,7 @@ Styles (``size_mm`` is the scale of the motif):
   (equation 2; no other node is closer both to the source and to that node), so several veins grow
   towards one source; it is removed only when all of them have reached the kill distance, and the
   veins that reached it are joined at the source, closing anastomosis loops (a reticulate network).
+  A vein tip left less than min_gap from another vein is joined to it, so the two never meet in a waist.
 * ``leaves`` - fallen leaves: repeating ovate pinnate leaves of length ``size_mm`` as white blades
   with a black midrib running from the petiole (the base, where the blade narrows into the black
   background) towards the tip and alternate secondary veins leaving it and curving towards the tip,
@@ -79,7 +80,7 @@ from shapely.geometry import LineString, MultiLineString, MultiPolygon
 from shapely.geometry import Polygon as ShapelyPolygon
 from shapely.geometry.base import BaseGeometry
 
-from decor_plate.geometry import fillet_radius, hole_pattern, inner_box, open_holes, separated, strokes_to_holes
+from decor_plate.geometry import coords, fillet_radius, hole_pattern, inner_box, open_holes, separated, strokes_to_holes
 from decor_plate.spec import FRAME_MM, MIN_FEATURE_MM, MIN_GAP_MM, SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
 from decor_plate.validate import COVERAGE_RANGE
 
@@ -125,6 +126,11 @@ MAX_STEPS = 4000
 
 MIN_BIRTH_FACTOR = 2.0
 """Least birth distance in ``vein_mm + min_gap`` (closer sources leave no white between veins)."""
+
+OUTLINE_TOLERANCE_MM = 5e-4
+"""Vein holes are shrunk by this much and simplified with it: drops the 1e-4 mm rounding zigzags of
+their many-vertex outlines, which made buffers of the outline (the min-feature check) sprout spurious
+sub-micron pockets. The hole only shrinks, so veins never get thinner."""
 
 # --- motifs -------------------------------------------------------------------------------------
 
@@ -365,12 +371,52 @@ def _vein_widths(veins: _Veins, vein_mm: float) -> np.ndarray:
     return vein_mm * np.minimum(tips ** (1 / PIPE_EXPONENT), MAX_WIDTH_FACTOR)
 
 
-def _vein_strokes(veins: _Veins, vein_mm: float) -> BaseGeometry:
-    """Buffered vein segments, grouped by width (quantised to 0.1 mm, rounded up)."""
+def _bridges(veins: _Veins, widths: np.ndarray, min_gap: float) -> list[tuple[int, int]]:
+    """Joins from a vein tip to the nearest node of another vein that leaves less than ``min_gap`` of white.
+
+    A tip ending that close to a vein elsewhere in the graph is fused with it in the cut anyway (the
+    white between them is opened away), but where their round ends only overlap or nearly touch the
+    black between them is a waist narrower than a vein. A join of full tip width closes the waist.
+    Nodes within ``2 * reach`` along the graph are the tip's own vein and its forks, never joined.
+    """
+    n = len(veins.xy)
+    adjacent: list[list[int]] = [[] for _ in range(n)]
+    for i in np.flatnonzero(veins.parent >= 0):
+        adjacent[i].append(int(veins.parent[i]))
+        adjacent[veins.parent[i]].append(int(i))
+    for a, b in veins.links:
+        adjacent[a].append(b)
+        adjacent[b].append(a)
+    tree = cKDTree(veins.xy)
+    wide = float(widths.max())
+    joins = []
+    for i in range(n):
+        if veins.parent[i] < 0 or len(adjacent[i]) != 1:
+            continue
+        reach = widths[i] / 2 + wide / 2 + min_gap
+        near = np.array(tree.query_ball_point(veins.xy[i], reach), dtype=int)
+        gap = np.hypot(*(veins.xy[near] - veins.xy[i]).T) - (widths[i] + widths[near]) / 2
+        near, gap = near[gap < min_gap], gap[gap < min_gap]
+        if not near.size:
+            continue
+        # Graph neighbourhood of the tip: nodes reachable along veins within 2 * reach.
+        own, frontier = {i}, [i]
+        for _ in range(math.ceil(2 * reach / STEP_MM)):
+            frontier = [k for j in frontier for k in adjacent[j] if k not in own]
+            own.update(frontier)
+        other = np.array([k not in own for k in near.tolist()], dtype=bool)
+        if other.any():
+            joins.append((i, int(near[other][np.argmin(gap[other])])))
+    return joins
+
+
+def _vein_strokes(veins: _Veins, vein_mm: float, min_gap: float) -> BaseGeometry:
+    """Buffered vein segments and tip joins (``_bridges``), grouped by width (quantised to 0.1 mm, rounded up)."""
     widths = np.ceil(_vein_widths(veins, vein_mm) * 10 - 1e-6) / 10
     child = np.flatnonzero(veins.parent >= 0)
     segments = [(veins.parent[i], i, widths[i]) for i in child]
     segments += [(a, b, vein_mm) for a, b in veins.links]
+    segments += [(a, b, widths[a]) for a, b in _bridges(veins, widths, min_gap)]
     by_width: dict[float, list[tuple[int, int]]] = {}
     for a, b, w in segments:
         by_width.setdefault(float(w), []).append((int(a), int(b)))
@@ -388,9 +434,16 @@ def _venation(p: VenationParams, radius: float) -> tuple[list[tuple[tuple[float,
     rng = np.random.default_rng(p.seed)
     veins = _colonise(p, rng)
     inner = inner_box(p.width_mm, p.height_mm, p.frame_mm)
-    strokes = _vein_strokes(veins, p.vein_mm).intersection(inner)
+    strokes = _vein_strokes(veins, p.vein_mm, p.min_gap_mm).intersection(inner)
     holes = strokes_to_holes(strokes, inner, radius_mm=radius, min_feature_mm=p.min_feature_mm)
-    return holes, {"nodes": len(veins.xy), "loops": len(veins.links)}
+    smooth = [
+        coords(q)
+        for h in holes
+        for q in _parts(
+            ShapelyPolygon(h).buffer(-OUTLINE_TOLERANCE_MM, join_style="mitre").simplify(OUTLINE_TOLERANCE_MM)
+        )
+    ]
+    return smooth, {"nodes": len(veins.xy), "loops": len(veins.links)}
 
 
 # ================================================================================================

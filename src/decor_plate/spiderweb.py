@@ -219,6 +219,9 @@ GLINT_OFFSET_MM = 0.15
 QUAD_SEGS = 4
 """Segments per quarter circle of the thread buffers."""
 
+SILK_MARGIN_MM = 0.02
+"""Extra thread buffer radius: the polygonal round caps and joins sit slightly inside the true width."""
+
 BEAD_QUAD_SEGS = 8
 """Segments per quarter circle of drops and glints."""
 
@@ -800,7 +803,7 @@ def silk(p: SpiderwebParams) -> Silk:
         net = _orb_lattice(p, g, rng, inner)
     glints = _dewdrops(net, p, g, rng) if p.style == "dewdrops" else []
     lines = shapely.multilinestrings([shapely.LineString(c) for c in net.lines + net.spiral])
-    threads = shapely.union_all([lines.buffer(g.silk / 2, quad_segs=QUAD_SEGS), *net.solids])
+    threads = shapely.union_all([lines.buffer(g.silk / 2 + SILK_MARGIN_MM, quad_segs=QUAD_SEGS), *net.solids])
     webs = [w for w in net.webs if inner.contains(Point(w.x, w.y))]
     return Silk(
         threads.intersection(inner),

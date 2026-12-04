@@ -9,7 +9,7 @@ from decor_plate.geometry import inner_box
 from decor_plate.hatching import HatchingParams, generate
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
@@ -39,6 +39,12 @@ def small_validation(params: HatchingParams) -> str:
 @pytest.mark.parametrize("style", STYLES)
 def test_small_sheet_style_passes_validation(style: str) -> None:
     small_validation(HatchingParams(**SMALL, style=style))
+
+
+def test_full_sheet_contour_hatch_passes_vector_validation() -> None:
+    # Two feature-size black disks that barely overlap used to leave a 1.37 mm material neck.
+    report = validate_vector(generated(HatchingParams(style="contour_hatch")))
+    assert report.ok, str(report)
 
 
 def test_default_sheet_passes_validation() -> None:

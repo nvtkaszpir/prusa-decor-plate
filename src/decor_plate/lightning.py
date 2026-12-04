@@ -54,11 +54,13 @@ import numpy as np
 import shapely
 from shapely.geometry.base import BaseGeometry
 
-from decor_plate.geometry import fillet_radius, hole_pattern, inner_bounds, inner_box, strokes_to_holes
+from decor_plate.geometry import coords, fillet_radius, hole_pattern, inner_bounds, inner_box, strokes_to_holes
 from decor_plate.spec import FRAME_MM, MIN_FEATURE_MM, MIN_GAP_MM, SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
 from decor_plate.validate import COVERAGE_RANGE
 
 EPS = 1e-9
+JOIN_TOLERANCE_MM = 1e-3
+"""Simplification tolerance that removes the notches where the fillet arcs of a hole meet."""
 
 DIRECTIONS = np.array([(1, 0), (0, 1), (1, 1), (1, -1)])
 """Canonical offsets of undirected lattice links (from the lower endpoint)."""
@@ -610,7 +612,9 @@ def generate(params: LightningParams) -> Pattern:
     p = params
     f, black = _network(p)
     inner = inner_box(p.width_mm, p.height_mm, p.frame_mm)
-    holes = strokes_to_holes(black, inner, radius_mm=fillet_radius(0.0, p.min_gap_mm), min_feature_mm=p.min_feature_mm)
+    raw = strokes_to_holes(black, inner, radius_mm=fillet_radius(0.0, p.min_gap_mm), min_feature_mm=p.min_feature_mm)
+    # Drop the micron zigzags where the holes' fillet arcs meet; the exact check reads them as necks.
+    holes = [coords(shapely.Polygon(h).simplify(JOIN_TOLERANCE_MM)) for h in raw]
     meta: dict[str, object] = {
         "style": p.style,
         "step_mm": round(p.step_mm, 4),

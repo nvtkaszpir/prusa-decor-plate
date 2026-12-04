@@ -295,6 +295,12 @@ SETTLE_PASSES = 8
 SETTLE_EPS_MM = 0.02
 """Thickness below which a part the opening removes counts as polygon-approximation noise."""
 
+REOPEN_STEP_MM = 0.05
+"""Extra opening radius per pass for holes whose erosion by half the min gap still splits."""
+
+REOPEN_PASSES = 4
+"""Re-openings allowed before a split hole is given up as an error."""
+
 
 @dataclass(frozen=True)
 class CamoParams:
@@ -404,6 +410,29 @@ def _holes(shapes: list[shapely.Geometry], p: CamoParams) -> list[Polygon]:
     return open_holes(shapes, inset_mm=0.0, radius_mm=fillet_radius(0.0, p.min_gap_mm), min_feature_mm=p.line_mm)
 
 
+def _unsplit(holes: list[Polygon], p: CamoParams) -> list[Polygon]:
+    """Holes that each erode to one core at half the min gap.
+
+    An opening rebuilds a hole from polygonal disks whose chords sag inside the true circle, so a
+    lobe on a narrow spine of the opening's core can come back with a crumb of core cut off by a
+    sliver (a white neck a few hundredths of a millimetre under the minimum). Such holes are opened
+    again with a slightly larger disk, which removes the crumb; the pieces stay inside the hole, so
+    they keep their distance to every other hole.
+    """
+    half = p.min_gap_mm / 2
+    out: list[Polygon] = []
+    pending = holes
+    for step in range(1, REOPEN_PASSES + 1):
+        geoms = np.array([ShapelyPolygon(h) for h in pending], dtype=object)
+        split = shapely.get_num_geometries(shapely.buffer(geoms, -half, quad_segs=8)) > 1
+        out.extend(h for h, bad in zip(pending, split.tolist(), strict=True) if not bad)
+        if not split.any():
+            return out
+        radius = fillet_radius(0.0, p.min_gap_mm) + step * REOPEN_STEP_MM
+        pending = open_holes(geoms[split].tolist(), inset_mm=0.0, radius_mm=radius, min_feature_mm=p.line_mm)
+    raise ValueError(f"cut shapes kept white necks; try another seed or a scale_mm other than {p.scale_mm:g}")
+
+
 def _by_share(rng: np.random.Generator, cells: list[ShapelyPolygon], share: float) -> list[ShapelyPolygon]:
     """Randomly ordered cells taken until they cover ``share`` of the cells' total area."""
     areas = np.array([c.area for c in cells])
@@ -507,7 +536,9 @@ def _splinter(p: CamoParams, rng: np.random.Generator, inner: ShapelyPolygon) ->
     for column, cx in enumerate(np.arange(x0 - dx + ox, x1 + dx, dx)):
         for top in np.arange(y0 - dy + oy + (column % 2) * dy / 2, y1 + dy, dy):
             dashes.append(shapely.box(cx - half, top, cx + half, top + length))
-    keep_out = shapely.union_all(shapely.buffer(white, p.line_mm + FILLET_MARGIN_MM))  # shard holes lie inside ``white``
+    # Clear of the final shard holes, not of ``white``: open_holes fills white's interior rings as cut.
+    shard_holes = np.array([ShapelyPolygon(h) for h in holes], dtype=object)
+    keep_out = shapely.union_all(shapely.buffer(shard_holes, p.line_mm + FILLET_MARGIN_MM))
     rain = shapely.difference(shapely.intersection(np.array(dashes, dtype=object), inner), keep_out)
     return holes + _holes([d for d in rain if not d.is_empty], p)
 
@@ -755,6 +786,7 @@ def generate(params: CamoParams) -> Pattern:
         case "brushstroke":
             holes = _brushstroke(p, rng, inner)
 
+    holes = _unsplit(holes, p)
     material = 1 - float(shapely.area(np.array([ShapelyPolygon(h) for h in holes], dtype=object)).sum()) / inner.area
     low, high = COVERAGE_RANGE
     if not low <= material <= high:

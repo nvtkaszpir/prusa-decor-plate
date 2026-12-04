@@ -8,7 +8,7 @@ from decor_plate.geometry import inner_bounds
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
 from decor_plate.topographic import GRID_MM, TopographicParams, _terrain, generate
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
@@ -126,6 +126,18 @@ def test_terrain_passes_validation(params: TopographicParams) -> None:
     pattern = generate(params)
     assert pattern.meta["terrain"] == params.terrain
     report = validate(rasterize(pattern, 200), 200, **SMALL)
+    assert report.ok, str(report)
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        # A dash curled around a small hilltop left the black inside on a neck just under 1.5 mm.
+        TopographicParams(terrain="islands", seed=1),
+    ],
+)
+def test_full_sheet_seed_passes_vector_validation(params: TopographicParams) -> None:
+    report = validate_vector(generate(params))
     assert report.ok, str(report)
 
 

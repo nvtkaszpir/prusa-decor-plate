@@ -10,7 +10,7 @@ from decor_plate.geometry import inner_box
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM
 from decor_plate.spiderweb import SpiderwebParams, generate, min_web_mm, silk
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 
 STYLES = ["orb", "tangled", "sheet", "offset_orbs", "dewdrops"]
 SMALL = {"width_mm": 80.0, "height_mm": 60.0, "web_mm": 49.0}
@@ -139,6 +139,13 @@ def test_seed_sweep_is_valid_or_raises(style: str, seed: int) -> None:
     except ValueError:
         return
     report = validate(rasterize(pattern, 200), 200, width_mm=80.0, height_mm=60.0)
+    assert report.ok, str(report)
+
+
+@pytest.mark.parametrize("seed", [1, 3])
+def test_tangled_thread_webs_are_at_least_min_feature(seed: int) -> None:
+    # polygonal thread caps/joins once left 1.499 mm webs; the silk buffer margin keeps them >= 1.5 mm
+    report = validate_vector(generate(SpiderwebParams(style="tangled", seed=seed)))
     assert report.ok, str(report)
 
 

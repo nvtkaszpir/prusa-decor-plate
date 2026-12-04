@@ -185,7 +185,9 @@ Status legend: **Public domain** = free of copyright: traditional or mathematica
 ## Checklist before submitting
 
 - [ ] The chosen family/variant is not marked "Avoid", is not a single centred motif (risk 11), and the entry is not a replica of a known artwork.
-- [ ] `decor-plate` validation printed `RESULT: PASS` for the exact file you submit.
+- [ ] You submit the SVG (the cut-safe, authoritative file); the PNG is only an exact 635 dpi copy.
+- [ ] `decor-plate <pattern>` printed `RESULT: PASS`, with both the vector (`vector_*`) and raster checks passing, for the exact file you submit.
+- [ ] You reviewed any `[WARN] uniformity` line: the pattern covers the whole area (rule 4.4).
 - [ ] Any `--image` input is your own.
 - [ ] You are ready to disclose AI assistance if asked (5.1).
 - [ ] You accept the 1-year promotional licence (8.3) and keeping the post public for a year (8.4), and, if you win, the exclusive licence (8.1).
@@ -205,3 +207,4 @@ Status legend: **Public domain** = free of copyright: traditional or mathematica
 - 2026-12-04, round 11: morse, resistance_is_futile, tiretread, jitterdots, pondice, electronics, neurons; camo +urban, desert, boxes, fleck, brushstroke; animal +cow, cow_spotted, dalmatian; automata +life_board, life_zoo, life_gun; citymap +eixample, diagonal, organic, highway, blocks_parks; jigsaw +voronoi, brick, double_tab, wave, polyomino; snowflake +centric, centric_plate; `all --variants` also flips bool options.
 - 2026-12-04, round 12: digits, letters (original 5x7 dot-matrix font, stencil bridges for counters).
 - 2026-12-04, conformance review: more centred compositions (risk 11), hexagram-like and cross-dominant lattices (risk 8), letter-like sprites (risk 16), pinwheel and hooked-meander seeds (risk 14), near-limit material fractions (README "Contest fit").
+- 2026-12-04, conformance fixes: exact vector validation, neck-splitting open_holes, cut-safe SVG.

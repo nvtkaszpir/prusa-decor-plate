@@ -204,7 +204,13 @@ def generate(params: HerringboneParams) -> Pattern:
     planks = _rotate(_LAYOUTS[p.style](width, length, centre, radius), float(p.angle), centre)
     planks = planks[shapely.intersects(planks, inner)]
     cells = shapely.intersection(planks, inner)
-    holes = cells_to_holes(cells, line_mm=p.line_mm, radius_mm=fillet_radius(p.corner_mm, p.min_gap_mm), min_feature_mm=p.min_feature_mm)
+    holes = cells_to_holes(
+        cells,
+        line_mm=p.line_mm,
+        radius_mm=fillet_radius(p.corner_mm, p.min_gap_mm),
+        min_feature_mm=p.min_feature_mm,
+        min_gap_mm=p.min_gap_mm,
+    )
 
     meta: dict[str, object] = {
         "plank_width_mm": round(width, 4),

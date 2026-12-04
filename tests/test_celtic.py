@@ -1,3 +1,5 @@
+from typing import get_args
+
 import numpy as np
 import pytest
 import shapely
@@ -7,7 +9,7 @@ from shapely.geometry import Polygon as ShapelyPolygon
 from decor_plate.celtic import CelticParams, Symmetry, break_lines, generate
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
@@ -181,4 +183,11 @@ def test_default_sheet_passes_validation() -> None:
 def test_small_sheet_passes_validation(symmetry: Symmetry) -> None:
     params = CelticParams(**SMALL, breaks=0.4, symmetry=symmetry)
     report = validate(rasterize(generate(params), 200), 200, **SMALL)
+    assert report.ok, str(report)
+
+
+@pytest.mark.parametrize("symmetry", get_args(Symmetry))
+@pytest.mark.parametrize("size", [SMALL, {}], ids=["80x60", "full"])
+def test_vector_validation_passes(symmetry: Symmetry, size: dict[str, float]) -> None:
+    report = validate_vector(generate(CelticParams(**size, symmetry=symmetry)))
     assert report.ok, str(report)

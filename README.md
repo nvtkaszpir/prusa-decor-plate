@@ -53,11 +53,15 @@ contest values. Options common to every subcommand:
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--out DIR` | `out` | Output directory |
-| `--dpi` | `600` | Production PNG resolution |
-| `--validate-dpi` | `300` | Resolution used for validation |
-| `--invert` | off | Material white, gaps black |
+| `--dpi` | `635` | Production PNG resolution (25 px/mm: the sheet is exactly 6350 x 6275 px, the frame 125 px) |
+| `--validate-dpi` | `300` | Resolution used for the raster checks; values below 300 are rejected |
+| `--invert` | off | Material white, gaps black (the report then prints `note: --invert, material is WHITE in the files`) |
 | `--no-validate` / `--no-preview` / `--no-svg` | off | Skip a step |
 | `--preview-width` | `2400` | Preview width (px) |
+
+Every pattern is validated (raster checks at `--validate-dpi` against the 254 x 251 mm contest sheet, plus exact
+vector checks of the geometry) before anything is written: a pattern that fails gets no PNG, SVG or preview, the
+report lists the files not written, and stale outputs of the same name are removed.
 
 Exit codes: 0 success, 1 validation failed, 2 parameters cannot satisfy the rules.
 `all` runs every pattern with its defaults, writes `out/gallery.png` and prints a `name  PASS/FAIL` summary;
@@ -76,8 +80,9 @@ options of the pattern share that value name.
 
 ## Outputs
 
-- `out/<name>.png` - 1-bit PNG with DPI metadata (6000 x 5929 px at 600 dpi).
-- `out/<name>.svg` - vector version, sized in mm.
+- `out/<name>.png` - 1-bit PNG with DPI metadata (6350 x 6275 px at the default 635 dpi).
+- `out/<name>.svg` - vector version, sized in mm: the cut-safe outline (overlapping cut shapes dissolved into one
+  path per region, no background rectangle). It is the authoritative file to submit; the PNG is exact at 635 dpi.
 - `out/<name>-preview.png` - presentation preview: satin-styled full sheet, black/white corner detail
   with a scale bar, and the effective parameters.
 - `out/gallery.png` - (`all` only) grid of thumbnails of every pattern, captioned with its name.
@@ -455,12 +460,29 @@ or parameter can push them out; validate the exact file you submit.
 
 ## Validation
 
-The pattern is rasterized at `--validate-dpi` and checked for:
+Validation runs before any file is written; a pattern must pass both validators below to get outputs.
 
-- Size: raster matches 254 x 251 mm.
-- Frame: the 5 mm border is entirely material.
-- Connectivity: 4-connected component labeling of the material yields a single component (no islands).
-- Minimum feature / gap width: a morphological opening with a 1.5 mm disk, built from Euclidean
-  distance transforms, must leave the material (and, for gaps, the inverted mask) unchanged.
+Vector checks (exact geometry on the shapes, tolerance 0.1 µm), on the cut regions (holes plus everything outside
+the material polygons):
 
-The report prints one `[PASS]` / `[FAIL]` line per check.
+- `vector_frame`: no cut region enters the 5 mm border.
+- `vector_connectivity`: no cut region encloses material, so the material is one piece tied to the frame (no islands).
+- `vector_min_feature`: every material web between two cut regions is at least 1.5 mm; no material peninsula hangs
+  on a neck under 1.5 mm; no material tongue reaching into a cut region is thinner than 1.5 mm (convex corners of
+  about 63° or more are tolerated).
+- `vector_min_gap`: every cut region is at least 1.5 mm wide and has no white neck under 1.5 mm.
+
+Raster checks, on the pattern rasterized at `--validate-dpi` (at least 300):
+
+- `dimensions`: raster matches 254 x 251 mm with the renderer's rounding.
+- `frame`: every pixel whose centre lies within 5 mm of the edge is material.
+- `connectivity`: material is a single 4-connected component touching the edge (diagonal contact is not a bridge).
+- `coverage`: material fraction inside the frame within the project's sanity range (not a contest rule).
+- `min_feature` / `min_gap`: a morphological opening with a 1.5 mm disk, built from Euclidean distance transforms,
+  on the material and on the inverted mask; thick residue, hairlines, thin walls and necks fail. The raster check
+  only reliably flags features 1-2 px under the minimum; the vector check is the exact one.
+
+A `[WARN] uniformity` line (never a failure) flags a 4 x 4 tile of the inner area whose material fraction is out of
+range, a hint that the pattern may not cover the whole area (rule 4.4 "all-over"); review it by eye.
+
+The report prints one `[PASS]` / `[FAIL]` line per check and `RESULT: PASS` only when both validators pass.

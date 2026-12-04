@@ -151,6 +151,9 @@ RIDGE_TAPER = 0.5
 CLOSING_CLEARANCE_MM = 0.1
 """Extra black kept between strokes so the closing that rounds the black corners never bridges them."""
 
+HOLE_TOLERANCE_MM = 1e-3
+"""Simplification tolerance that drops the micron-short edges ``open_holes`` leaves on shallow rounded corners."""
+
 
 @dataclass(frozen=True)
 class SnowflakeParams:
@@ -363,7 +366,8 @@ class _Layout:
             z = (xy[:, 0] + 1j * xy[:, 1]) * turn + centre
             return np.stack([z.real, z.imag], -1)
 
-        return [shapely.transform(ShapelyPolygon(s), place) for s in shapes]
+        # Runs of edges a few microns long make polygonal buffers of the hole leave spurious specks.
+        return [shapely.transform(ShapelyPolygon(s).simplify(HOLE_TOLERANCE_MM), place) for s in shapes]
 
     def commit(self, centre: complex, diameter: float, flake: list[ShapelyPolygon]) -> None:
         self.holes.extend(flake)

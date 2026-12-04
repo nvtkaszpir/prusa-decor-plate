@@ -29,7 +29,9 @@ Why the contest rules hold:
   twins go together);
 * feature / gap width: the raster mask is alternately closed with a ``min_feature`` disk (removing
   thin black inlets; a closing stays inside the convex cell) and opened with a ``min_gap`` disk
-  until both hold; spots that keep flipping between the two are carved to full black width;
+  until both hold; spots that keep flipping between the two are carved to full black width; the
+  contours are then opened once more in vector form (``geometry.open_holes``), which splits lobes
+  joined by a waist narrower than ``min_gap`` with a ``min_feature`` black bridge;
 * connectivity: black islands inside a blob are filled white and contours keep only exteriors, so
   every hole is simply connected; disjoint simply connected holes leave the black as one region
   with the frame.
@@ -47,7 +49,15 @@ from scipy import ndimage
 from shapely.geometry import Polygon as ShapelyPolygon
 
 from decor_plate.fieldholes import RASTER_MM, radius_px, regions
-from decor_plate.geometry import coords, hole_pattern, inner_bounds
+from decor_plate.geometry import (
+    FILLET_MARGIN_MM,
+    coords,
+    fillet_radius,
+    hole_pattern,
+    inner_bounds,
+    open_holes,
+    separated,
+)
 from decor_plate.spec import (
     FRAME_MM,
     MIN_FEATURE_MM,
@@ -79,6 +89,9 @@ MIN_BLOB_PITCHES = 10.0
 
 DROPLET_AREA = 4.0
 """Smallest droplet area in units of ``min_gap ** 2``."""
+
+CLOSING_MARGIN_MM = 0.1
+"""Extra radius of the closing that cuts away a material peninsula (see ``_absorb_peninsulas``)."""
 
 CLEAN_PASSES = 4
 SLIVER_PX = 1.5
@@ -271,7 +284,43 @@ def _blob(cell: _Cell, p: InkblotParams, inner: tuple[float, ...], rng: np.rando
     if not white.any():
         return []
     white = _pieces(white, (ny - r0, nx - c0), cell.folds > 0, p)
-    return [s for s in regions(white, x, y) if not s.is_empty]
+    # The contours are smoothed rasters: open them once more in vector form, so no white waist
+    # narrower than ``min_gap`` survives and pinched lobes are split by a ``min_feature`` bridge.
+    opened = open_holes(
+        regions(white, x, y),
+        inset_mm=0.0,
+        radius_mm=fillet_radius(0.0, p.min_gap_mm),
+        min_feature_mm=p.min_feature_mm,
+        min_gap_mm=p.min_gap_mm,
+    )
+    holes = [h for o in opened for h in _absorb_peninsulas(ShapelyPolygon(o), p)]
+    # An absorbed peninsula grows its hole towards the convex hull: drop droplets it came too close to.
+    return [holes[i] for i in separated(holes, p.min_feature_mm)]
+
+
+def _absorb_peninsulas(hole: ShapelyPolygon, p: InkblotParams) -> list[ShapelyPolygon]:
+    """``hole`` with every material peninsula hanging on a neck < ``min_feature`` cut away.
+
+    Lobes wrapping around a material knob can pinch its neck below the minimum: dilating the hole by
+    half the minimum (plus a margin) then encloses the knob. Such a hole is replaced by its closing
+    with those enclosures filled, i.e. the knob and its neck become white, and re-opened. The closing
+    radius has ``CLOSING_MARGIN_MM`` more, so the material tip left where the neck was is no thinner
+    than the minimum either. The closing stays inside the hole's convex hull, hence inside its domain.
+    """
+    reach = p.min_feature_mm / 2
+    dilated = hole.buffer(reach + FILLET_MARGIN_MM, quad_segs=16)
+    if not dilated.interiors:
+        return [hole]
+    closing = reach + CLOSING_MARGIN_MM
+    closed = ShapelyPolygon(hole.buffer(closing, quad_segs=16).exterior).buffer(-closing, quad_segs=16)
+    opened = open_holes(
+        [closed],
+        inset_mm=0.0,
+        radius_mm=fillet_radius(0.0, p.min_gap_mm),
+        min_feature_mm=p.min_feature_mm,
+        min_gap_mm=p.min_gap_mm,
+    )
+    return [h for o in opened for h in _absorb_peninsulas(ShapelyPolygon(o), p)]
 
 
 def _close(white: np.ndarray, radius: float) -> np.ndarray:

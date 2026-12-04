@@ -11,7 +11,7 @@ from decor_plate.geometry import inner_box
 from decor_plate.render import rasterize
 from decor_plate.snowflake import Crystal, SnowflakeParams, generate
 from decor_plate.spec import Pattern
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
@@ -64,6 +64,13 @@ def test_pattern_validates(crystal: Crystal) -> None:
 def test_default_full_sheet_validates() -> None:
     pattern = generate(SnowflakeParams())
     report = validate(rasterize(pattern, 200), 200)
+    assert report.ok, str(report)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 3])
+def test_full_sheet_fern_passes_exact_checks(seed: int) -> None:
+    # These seeds used to leave micron specks that polygonal buffers of their holes mistook for necks.
+    report = validate_vector(cached(SnowflakeParams(crystal="fern", seed=seed)))
     assert report.ok, str(report)
 
 

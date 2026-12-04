@@ -33,8 +33,9 @@ Why the contest rules hold:
 * ``cracked``, ``impact``, ``frost``: every crack is a black stroke >= ``crack_mm`` >= min feature
   wide; the holes are the white regions between strokes opened with a disk of radius
   >= min_gap / 2 (``geometry.strokes_to_holes``), simply connected and separated by whole strokes,
-  so the black is one region with the frame (a stroke that would float is dropped with the
-  hole's interior rings);
+  so the black is one region with the frame (an impact star whose rays all miss other cracks runs its
+  longest ray on until it meets one; any stroke part still not reaching the frame is dropped, since
+  it would be filled in with its hole and the holes inside it would overlap that hole);
 * ``bubbles``: bubbles are disks of radius >= min_gap / 2 and cracks are ``crack_mm`` wide opened
   lines; every hole keeps >= min feature from every other one (dart throwing, then
   ``geometry.separated``), so the black between them is wide enough and connected;
@@ -108,6 +109,9 @@ EMPTIEST_SHARE = 0.85
 
 MAX_CRACKS = 5000
 """Safety bound on grown cracks."""
+
+FRAME_TOUCH_MM = 0.02
+"""A stroke part within this distance of the inner edge is joined to the frame (snapped strokes touch it)."""
 
 IMPACT_SPAN = 6.0
 """``impact``: sheet half-perimeter per background crack, in ``scale_mm``."""
@@ -332,8 +336,11 @@ class _Net:
         clearance: float,
         snap: bool,
         ignore: int = -1,
-    ) -> np.ndarray:
-        """Grow a persistent random walk until it meets a crack (``snap`` joins it) or reaches ``max_len``."""
+    ) -> tuple[np.ndarray, bool]:
+        """Grow a persistent random walk until it meets a crack (``snap`` joins it) or reaches ``max_len``.
+
+        Returns the points and whether the walk met a crack (the frame included).
+        """
         pts = [np.asarray(start, dtype=float)]
         cur, length = pts[0], 0.0
         while length < max_len - 1e-9:
@@ -344,10 +351,10 @@ class _Net:
             if found is not None:
                 if snap:
                     pts.append(found[1])
-                break
+                return np.array(pts), True
             pts.append(q)
             cur, length = q, length + ds
-        return np.array(pts)
+        return np.array(pts), False
 
 
 def _step(p: PondiceParams, clearance: float) -> float:
@@ -364,8 +371,9 @@ def _primaries(net: _Net, p: PondiceParams, rng: np.random.Generator, count: int
         heading = rng.uniform(0, math.pi)
         for h in (heading, heading + math.pi):
             group = net.new_group()
-            net.add(net.walk(start, h, rng, step=step, turn=PRIMARY_TURN, max_len=2 * diag, clearance=clearance,
-                             snap=True), width, group)
+            pts, _met = net.walk(start, h, rng, step=step, turn=PRIMARY_TURN, max_len=2 * diag, clearance=clearance,
+                                 snap=True)
+            net.add(pts, width, group)
 
 
 def _secondaries(net: _Net, p: PondiceParams, rng: np.random.Generator, stop: float, width: float, clearance: float) -> int:
@@ -379,20 +387,24 @@ def _secondaries(net: _Net, p: PondiceParams, rng: np.random.Generator, stop: fl
         if top < stop:
             break
         heading = math.atan2(*(target - root)[::-1])
-        net.add(net.walk(root, heading, rng, step=step, turn=SECONDARY_TURN, max_len=2 * diag, clearance=clearance,
-                         snap=True), width, net.new_group())
+        pts, _met = net.walk(root, heading, rng, step=step, turn=SECONDARY_TURN, max_len=2 * diag, clearance=clearance,
+                             snap=True)
+        net.add(pts, width, net.new_group())
         count += 1
     return count
 
 
 def _stroke_holes(net: _Net, p: PondiceParams) -> list:
+    """White regions between the strokes; stroke parts not reaching the frame are dropped first, since a
+    floating black island would be filled in with its hole and the holes inside it would overlap that hole."""
     inner = inner_box(p.width_mm, p.height_mm, p.frame_mm)
     by_width: dict[float, list[np.ndarray]] = {}
     for pts, width, _group in net.lines:
         by_width.setdefault(width, []).append(pts)
-    strokes = shapely.union_all(
+    parts = shapely.get_parts(shapely.union_all(
         [shapely.buffer(MultiLineString(lines), w / 2, quad_segs=8) for w, lines in by_width.items()]
-    )
+    ))
+    strokes = shapely.union_all(parts[shapely.dwithin(parts, inner.exterior, FRAME_TOUCH_MM)])
     return strokes_to_holes(strokes, inner, radius_mm=fillet_radius(0.0, p.min_gap_mm), min_feature_mm=p.min_feature_mm)
 
 
@@ -436,12 +448,22 @@ def _impact(p: PondiceParams, rng: np.random.Generator) -> tuple[_Net, dict[str,
         angles = np.sort(rng.uniform(0, 2 * math.pi) + (np.arange(k) + rng.uniform(-0.25, 0.25, k)) * 2 * math.pi / k)
         reach = rng.uniform(*IMPACT_REACH) * p.scale_mm
         rays = []
+        met = False
         for a in angles:
-            ray = net.walk(centre, float(a), rng, step=step, turn=PRIMARY_TURN, max_len=reach * rng.uniform(0.7, 1.0),
-                           clearance=clearance, snap=True, ignore=group)
+            ray, hit = net.walk(centre, float(a), rng, step=step, turn=PRIMARY_TURN,
+                                max_len=reach * rng.uniform(0.7, 1.0), clearance=clearance, snap=True, ignore=group)
             rays.append(ray)
+            met |= hit
         for ray in rays:
             net.add(ray, w, group)
+        if not met:
+            # no ray met another crack: run the longest one on until it does, so the star is not a floating island
+            ray = max(rays, key=lambda r: float(np.hypot(*(r[-1] - centre))))
+            heading = math.atan2(*(ray[-1] - ray[-2])[::-1])
+            diag = math.hypot(x1 - x0, y1 - y0)
+            tail, _met = net.walk(ray[-1], heading, rng, step=step, turn=PRIMARY_TURN, max_len=2 * diag,
+                                  clearance=clearance, snap=True, ignore=group)
+            net.add(tail, w, group)
         r = IMPACT_RING_START * p.scale_mm
         while r < reach:
             for i in range(k):
@@ -470,8 +492,8 @@ def _feather(
     if length < clearance:
         return 0
     group = net.new_group()
-    pts = net.walk(start, heading, rng, step=_step(p, clearance), turn=0.03, max_len=length, clearance=clearance,
-                   snap=False, ignore=parent)
+    pts, _met = net.walk(start, heading, rng, step=_step(p, clearance), turn=0.03, max_len=length,
+                         clearance=clearance, snap=False, ignore=parent)
     if len(pts) < 2:
         return 0
     net.add(pts, w, group)

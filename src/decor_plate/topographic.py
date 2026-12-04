@@ -20,7 +20,9 @@ Why the contest rules hold:
 * gap width: every dash is clipped to the inner rectangle and opened with a disk of radius
   >= min_gap / 2, so each white opening is at least min_gap wide;
 * feature width: a hole that wraps around too-thin black (both arms of a dash on a hairpin bend)
-  grows under a closing by min_feature / 2 and is dropped; of two holes closer than min_feature
+  grows under a closing by min_feature / 2 and is dropped, and so is a hole whose dilation by
+  min_feature / 2 (plus a small margin) encloses black (a dash curled around a small hilltop, its
+  ends closer than min_feature: a peninsula on a thin neck); of two holes closer than min_feature
   (dashes of the same level near a saddle or on a tight curve) only the larger one is kept;
 * connectivity: holes are disjoint, simply connected and inside the inner rectangle, so the
   material is one region together with the frame; bridges keep the black inside closed
@@ -34,12 +36,15 @@ from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
+import shapely
 from contourpy import LineType, contour_generator
 from shapely.geometry import LineString
 from shapely.geometry import Polygon as ShapelyPolygon
 from shapely.ops import substring
 
 from decor_plate.geometry import (
+    FILLET_MARGIN_MM,
+    QUAD_SEGS,
     fillet_radius,
     hole_pattern,
     inner_bounds,
@@ -282,6 +287,19 @@ def _dashes(line: LineString, closed: bool, p: TopographicParams) -> list[LineSt
     return [substring(line, i * step, i * step + dash) for i in range(n)]
 
 
+def _neck_free(shapes: list[ShapelyPolygon], min_feature_mm: float) -> list[int]:
+    """Indices of ``shapes`` whose dilation by ``min_feature / 2`` (plus margin) encloses no black.
+
+    A dash curled around a small hilltop whose ends come closer than ``min_feature`` leaves the black
+    inside the curl hanging on a thin neck; the area-based ``notch_free`` closing misses it when the
+    neck is only slightly too thin, since the closing then barely bridges the mouth.
+    """
+    if not shapes:
+        return []
+    dilated = shapely.buffer(np.array(shapes, dtype=object), min_feature_mm / 2 + FILLET_MARGIN_MM, quad_segs=QUAD_SEGS)
+    return np.flatnonzero(shapely.get_num_interior_rings(dilated) == 0).tolist()
+
+
 def generate(params: TopographicParams) -> Pattern:
     """Build the topographic pattern; raises ``ValueError`` if the minimum feature/gap rules cannot be met."""
     p = params
@@ -299,7 +317,8 @@ def generate(params: TopographicParams) -> Pattern:
     bands = [dash.buffer(p.band_mm / 2, cap_style="flat").intersection(inner) for dash in dashes]
     cut = open_holes(bands, inset_mm=0.0, radius_mm=fillet_radius(0.0, p.min_gap_mm), min_feature_mm=p.min_feature_mm)
     shapes = [ShapelyPolygon(c) for c in cut]
-    sound = notch_free(shapes, p.min_feature_mm)
+    neck_free = set(_neck_free(shapes, p.min_feature_mm))
+    sound = [i for i in notch_free(shapes, p.min_feature_mm) if i in neck_free]
     holes: list[Polygon] = [cut[sound[i]] for i in separated([shapes[i] for i in sound], p.min_feature_mm)]
 
     meta: dict[str, object] = {

@@ -304,16 +304,32 @@ def _carved(cells: list[ShapelyPolygon], knots: list[ShapelyPolygon]) -> list[Sh
     return carved
 
 
-def _closed(hole: ShapelyPolygon, radius_mm: float, inner: ShapelyPolygon) -> ShapelyPolygon:
+def _close(shape: ShapelyPolygon, radius_mm: float) -> ShapelyPolygon:
+    """``shape`` closed with a disk of ``radius_mm``; material the dilation encloses is filled as cut.
+
+    A plain closing keeps a material peninsula whose neck the dilation bridges (the erosion reopens
+    the bridge from the enclosed side), so the dilation's interior rings are dropped before eroding.
+    """
+    dilated = shapely.get_parts(shape.buffer(radius_mm, quad_segs=QUAD_SEGS))
+    filled = shapely.union_all([ShapelyPolygon(part.exterior) for part in dilated])
+    return filled.buffer(-radius_mm, quad_segs=QUAD_SEGS)
+
+
+def _closed(hole: ShapelyPolygon, radius_mm: float, gap_radius_mm: float, inner: ShapelyPolygon) -> list[ShapelyPolygon]:
     """``hole`` closed with a disk of ``radius_mm``, kept inside ``inner``, without interior rings.
 
+    The closing (and the clip to ``inner``) can pinch the white region into a neck narrower than the
+    min gap, so the result is opened again with a disk of ``gap_radius_mm``; every part it splits
+    into is closed again on its own (blunting the black wedge left where a neck was severed) and
+    kept (``separated`` later drops parts too close to a larger one).
     The outline is snapped to the grid the pattern's coordinates are rounded to, so rounding cannot
-    fold the dense buffer arcs into a self-intersection.  Closing a connected set leaves it
-    connected; only the largest part is kept, dropping numerical slivers the buffers can split off.
+    fold the dense buffer arcs into a self-intersection.
     """
-    closed = hole.buffer(radius_mm, quad_segs=QUAD_SEGS).buffer(-radius_mm, quad_segs=QUAD_SEGS).intersection(inner)
-    largest = max(shapely.get_parts(shapely.set_precision(closed, OUTPUT_GRID_MM)), key=lambda part: part.area)
-    return ShapelyPolygon(largest.exterior)
+    closed = _close(hole, radius_mm).intersection(inner)
+    opened = closed.buffer(-gap_radius_mm, quad_segs=QUAD_SEGS).buffer(gap_radius_mm, quad_segs=QUAD_SEGS)
+    parts = [_close(part, radius_mm).intersection(inner) for part in shapely.get_parts(opened)]
+    snapped = shapely.get_parts(shapely.set_precision(np.array(parts, dtype=object), OUTPUT_GRID_MM))
+    return [ShapelyPolygon(part.exterior) for part in snapped if isinstance(part, ShapelyPolygon) and not part.is_empty]
 
 
 def generate(params: CausticsParams) -> Pattern:
@@ -345,7 +361,12 @@ def generate(params: CausticsParams) -> Pattern:
     # closing every hole with a disk of min_feature / 2 blunts the sharp black tips that the curved,
     # non-convex cells leave where the hole wraps around them (and fills hairpin notches)
     inner = inner_box(p.width_mm, p.height_mm, p.frame_mm)
-    shapes = [_closed(ShapelyPolygon(hole), p.min_feature_mm / 2 + MARGIN_MM, inner) for hole in cut]
+    gap_radius = p.min_gap_mm / 2 + MARGIN_MM
+    shapes = [
+        part
+        for hole in cut
+        for part in _closed(ShapelyPolygon(hole), p.min_feature_mm / 2 + MARGIN_MM, gap_radius, inner)
+    ]
     kept = separated(shapes, p.min_feature_mm)
     holes = [coords(shapes[i]) for i in kept]
 

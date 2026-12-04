@@ -80,7 +80,7 @@ WAVE_SHARE = 0.3
 WAVE_PERIOD_SHARE = 1.6
 """Tatewaku wavelength, in units."""
 
-CLOUD_LOBES = ((0.0, -0.14, 0.26), (-0.32, 0.0, 0.17), (0.32, 0.0, 0.17))
+CLOUD_LOBES = ((0.0, -0.14, 0.26), (-0.28, 0.0, 0.19), (0.28, 0.0, 0.19))
 """Cloud lobes ``(dx, dy, radius)`` in strip pitches, relative to the widest point of a swelling."""
 
 CLOUD_BASE = 0.1

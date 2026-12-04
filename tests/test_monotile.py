@@ -134,11 +134,14 @@ def test_holes_are_separated_by_line_width(tiling: str) -> None:
     assert shapely.is_valid(holes).all()
     left, right = shapely.STRtree(holes).query(holes, predicate="dwithin", distance=params.min_feature_mm - TOL)
     assert np.array_equal(left, right)
-    # whole tiles keep the full border; only tiles clipped at the frame may split into closer pieces
+    # holes of different tiles keep the full border; one tile may split into closer pieces where it is
+    # clipped at the frame or pinched by a waist too narrow for the opening (the spectre's small lobe)
     inner = shapely.box(params.frame_mm, params.frame_mm, 80.0 - params.frame_mm, 60.0 - params.frame_mm)
-    whole = holes[shapely.contains_properly(inner.buffer(-params.line_mm), holes)]
-    left, right = shapely.STRtree(whole).query(whole, predicate="dwithin", distance=params.line_mm - TOL)
-    assert np.array_equal(left, right)
+    cells = np.array(tiles(tiling, params.tile_mm, inner.bounds))
+    hole_idx, cell_idx = shapely.STRtree(cells).query(shapely.point_on_surface(holes), predicate="within")
+    assert np.array_equal(hole_idx, np.arange(len(holes)))
+    left, right = shapely.STRtree(holes).query(holes, predicate="dwithin", distance=params.line_mm - TOL)
+    assert np.array_equal(cell_idx[left], cell_idx[right])
 
 
 @pytest.mark.parametrize(

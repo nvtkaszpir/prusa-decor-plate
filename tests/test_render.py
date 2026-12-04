@@ -211,38 +211,87 @@ def test_save_svg_structure_and_colors(tmp_path: Path) -> None:
     assert root.get("width") == "30mm"
     assert root.get("height") == "20mm"
     assert root.get("viewBox") == "0 0 30 20"
-    (bg,) = root.findall(f"{SVG_NS}rect")
+    assert root.findall(f"{SVG_NS}rect") == []  # white is the page, not a cut
     (path,) = root.findall(f"{SVG_NS}path")
-    assert bg.get("fill") == "#ffffff"
     assert path.get("fill") == "#000000"
     assert path.get("fill-rule") == "nonzero"
 
     d = path.get("d") or ""
-    assert d.count("M") == 2 and d.count("Z") == 2
+    # The overlapping rectangles are dissolved into one outline.
+    assert d.count("M") == 1 and d.count("Z") == 1
     assert "15.125" in d and "12.3333" in d and "12.33333" not in d and "5.0" not in d
-    # Overlapping subpaths share one winding, so nonzero fill renders their union.
-    areas = _subpath_areas(d)
-    assert all(a > 0 for a in areas) or all(a < 0 for a in areas)
+    assert _subpath_areas(d)[0] > 0
 
     inv = ET.parse(inverted).getroot()
     assert inv.find(f"{SVG_NS}rect").get("fill") == "#000000"  # type: ignore[union-attr]
     assert inv.find(f"{SVG_NS}path").get("fill") == "#ffffff"  # type: ignore[union-attr]
 
 
-def test_save_svg_holes_wind_opposite_to_material(tmp_path: Path) -> None:
-    material = (rect(0, 0, 10, 20), tuple(reversed(rect(10, 0, 20, 20))))
-    holes = (octagon(5, 10, 3), tuple(reversed(octagon(15, 10, 3))))
-    out = tmp_path / "holes.svg"
-    save_svg(Pattern(20.0, 20.0, material, "holes", holes=holes), out)
-
+def _svg_subpaths(out: Path) -> list[np.ndarray]:
     (path,) = ET.parse(out).getroot().findall(f"{SVG_NS}path")
-    assert path.get("fill-rule") == "nonzero"
-    areas = _subpath_areas(path.get("d") or "")
-    assert len(areas) == 4
-    material_sign = np.sign(areas[0])
-    assert material_sign != 0
-    assert np.sign(areas[1]) == material_sign
-    assert np.sign(areas[2]) == np.sign(areas[3]) == -material_sign
+    return [
+        np.array([float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", sub)]).reshape(-1, 2)
+        for sub in re.findall(r"M([^Z]*)Z", path.get("d") or "")
+    ]
+
+
+def _winding_mask(subpaths: list[np.ndarray], width_mm: float, height_mm: float, dpi: float) -> np.ndarray:
+    """Independent nonzero winding-number rasteriser sampling pixel centres (SVG renderer model)."""
+    hpx, wpx = rasterize(Pattern(width_mm, height_mm, (), "dims"), dpi).shape
+    cy = (np.arange(hpx)[:, None] + 0.5) * height_mm / hpx
+    cx = (np.arange(wpx)[None, :] + 0.5) * width_mm / wpx
+    winding = np.zeros((hpx, wpx), dtype=np.int32)
+    for ring in subpaths:
+        for (x0, y0), (x1, y1) in zip(ring, np.roll(ring, -1, axis=0)):
+            if y0 == y1:
+                continue
+            crosses = (np.minimum(y0, y1) <= cy) & (cy < np.maximum(y0, y1))
+            x_at = x0 + (cy - y0) * (x1 - x0) / (y1 - y0)
+            winding += np.where(crosses & (x_at > cx), 1 if y1 > y0 else -1, 0)
+    return winding != 0
+
+
+def _hole_pattern() -> Pattern:
+    w = h = 40.0
+    f = 5.0
+    frame = (rect(0, 0, w, f), rect(0, h - f, w, h), rect(0, f, f, h - f), rect(w - f, f, w, h - f))
+    holes = (octagon(14.03, 13.97, 4.1), rotated_rect(26.01, 25.99, 9, 4, 30), rect(8.02, 28.03, 16.01, 31.98))
+    return Pattern(w, h, (*frame, rect(f, f, w - f, h - f)), "holes", holes=holes)
+
+
+def _bar_pattern() -> Pattern:
+    # Carbon-like weave: abutting and overlapping bars, no holes.
+    w = h = 40.0
+    f = 5.0
+    frame = (rect(0, 0, w, f), rect(0, h - f, w, h), rect(0, 0, f, h), rect(w - f, 0, w, h))
+    bars = tuple(rect(f, y, w - f, y + 2.03) for y in np.arange(8.01, 32.0, 4.0))
+    posts = tuple(rect(x, f, x + 2.01, h - f) for x in np.arange(10.02, 30.0, 6.0))
+    slant = (rotated_rect(20.01, 20.02, 30, 1.97, 33),)
+    return Pattern(w, h, frame + bars + posts + slant, "bars")
+
+
+@pytest.mark.parametrize("pattern", [_hole_pattern(), _bar_pattern()], ids=["holes", "bars"])
+def test_save_svg_nonzero_fill_matches_rasterize(tmp_path: Path, pattern: Pattern) -> None:
+    out = tmp_path / "p.svg"
+    save_svg(pattern, out)
+    dpi = 100.0
+    np.testing.assert_array_equal(
+        _winding_mask(_svg_subpaths(out), pattern.width_mm, pattern.height_mm, dpi), rasterize(pattern, dpi)
+    )
+
+
+def test_save_svg_writes_dissolved_outline_only(tmp_path: Path) -> None:
+    pattern = _hole_pattern()
+    out = tmp_path / "p.svg"
+    save_svg(pattern, out)
+    subpaths = _svg_subpaths(out)
+    assert len(subpaths) == 1 + len(pattern.holes)
+    areas = [float(np.dot(p[:, 0], np.roll(p[:, 1], -1)) - np.dot(p[:, 1], np.roll(p[:, 0], -1))) / 2 for p in subpaths]
+    assert sum(a > 0 for a in areas) == 1 and sum(a < 0 for a in areas) == len(pattern.holes)
+    # No edge runs along the seam between the frame bars and the inner rectangle.
+    seam = shapely.box(5, 5, 35, 35).exterior
+    for ring in subpaths:
+        assert shapely.intersection(shapely.LinearRing(ring), seam).length == pytest.approx(0.0, abs=1e-9)
 
 
 @pytest.mark.parametrize("invert", [False, True])
@@ -280,7 +329,7 @@ def test_save_png_carries_author_metadata_and_identical_pixels(tmp_path: Path) -
         assert "Title" not in img.text  # type: ignore[attr-defined]
 
 
-def test_save_svg_has_dublin_core_metadata_and_unchanged_path(tmp_path: Path) -> None:
+def test_save_svg_has_dublin_core_metadata(tmp_path: Path) -> None:
     out = tmp_path / "meta.svg"
     save_svg(Pattern(20.0, 10.0, (rect(1, 2, 3, 4),), "a < b & c"), out)
 
@@ -295,8 +344,8 @@ def test_save_svg_has_dublin_core_metadata_and_unchanged_path(tmp_path: Path) ->
     assert work.findtext(f".//{dc}source") == REPO_URL
     assert work.findtext(f".//{dc}rights") == f"© 2026 {AUTHOR}"
     assert work.findtext(f".//{dc}title") == "a < b & c"
-    (path,) = root.findall(f"{SVG_NS}path")
-    assert path.get("d") == "M 1 2 L 3 2 L 3 4 L 1 4 Z"
+    (ring,) = _svg_subpaths(out)
+    assert shapely.Polygon(ring).equals(shapely.box(1, 2, 3, 4))
 
 
 def test_preview_and_gallery_carry_author_metadata(tmp_path: Path) -> None:

@@ -9,7 +9,7 @@ from shapely.geometry import Polygon as ShapelyPolygon
 from decor_plate.geometry import inner_bounds, inner_box
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 from decor_plate.woodgrain import GRID_MM, Cut, WoodgrainParams, _field, _knot_sites, _knots, _pith, generate
 
 TOL = 1e-3
@@ -51,6 +51,12 @@ def test_default_sheet_passes_validation() -> None:
     pattern = generate(WoodgrainParams())
     assert (pattern.width_mm, pattern.height_mm) == (SHEET_WIDTH_MM, SHEET_HEIGHT_MM)
     report = validate(rasterize(pattern, 200), 200)
+    assert report.ok, str(report)
+
+
+def test_full_sheet_burl_passes_vector_validation() -> None:
+    """Tight eyes used to curl a dash round a material tongue with a sub-minimum mouth."""
+    report = validate_vector(generate(WoodgrainParams(cut="burl")))
     assert report.ok, str(report)
 
 

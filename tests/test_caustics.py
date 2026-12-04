@@ -10,7 +10,7 @@ from decor_plate.caustics import CausticsParams, Style, generate
 from decor_plate.geometry import inner_box
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
@@ -144,3 +144,9 @@ def test_seed_sweep_is_valid_or_raises(style: str, seed: int) -> None:
 def test_infeasible_params_raise(override: dict[str, object], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         generate(CausticsParams(**{**SMALL, **override}))
+
+
+@pytest.mark.parametrize(("style", "seed"), [("pool", 2), ("pool", 3), ("pool", 4), ("sunlit", 2)])
+def test_closing_leaves_no_white_neck(style: Style, seed: int) -> None:
+    """Closing once pinched sub-minimum white necks here (e.g. 1.35 mm); a careless fix left a material peninsula (pool, 4)."""
+    assert validate_vector(generated(CausticsParams(style=style, seed=seed))).ok

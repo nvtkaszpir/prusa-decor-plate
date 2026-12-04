@@ -13,6 +13,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 import numpy as np
+import shapely
 from PIL import Image, ImageDraw, ImageFont
 from PIL.PngImagePlugin import PngInfo
 
@@ -58,17 +59,17 @@ def save_png(
 
 
 def save_svg(pattern: Pattern, path: str | Path, *, invert: bool = False) -> None:
-    """Write an SVG 1.1 document in mm units: background rect plus one nonzero path.
+    """Write an SVG 1.1 document in mm units: the dissolved cut geometry as one nonzero path.
 
-    Material polygons share one winding (overlaps stay a union); holes get the opposite winding,
-    which cancels the single material polygon under each hole (see :class:`Pattern`).
+    The material (union of the polygons minus the union of the holes, clipped to the sheet) is
+    written as its own outline only: each exterior ring with positive winding, each interior ring
+    with negative winding, so no path edge runs through solid material. White is the page;
+    ``invert`` adds a black background rect behind white material.
     """
-    material, background = ("#ffffff", "#000000") if invert else ("#000000", "#ffffff")
+    material_fill = "#ffffff" if invert else "#000000"
     w, h = _fmt(pattern.width_mm), _fmt(pattern.height_mm)
-    d = " ".join(
-        [_subpath(polygon, positive=True) for polygon in pattern.polygons]
-        + [_subpath(hole, positive=False) for hole in pattern.holes]
-    )
+    d = " ".join(_material_subpaths(pattern))
+    background = f'  <rect x="0" y="0" width="{w}" height="{h}" fill="#000000"/>\n' if invert else ""
     svg = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" '
@@ -86,11 +87,27 @@ def save_svg(pattern: Pattern, path: str | Path, *, invert: bool = False) -> Non
         "      </cc:Work>\n"
         "    </rdf:RDF>\n"
         "  </metadata>\n"
-        f'  <rect x="0" y="0" width="{w}" height="{h}" fill="{background}"/>\n'
-        f'  <path fill="{material}" fill-rule="nonzero" d="{d}"/>\n'
+        f"{background}"
+        f'  <path fill="{material_fill}" fill-rule="nonzero" d="{d}"/>\n'
         "</svg>\n"
     )
     Path(path).write_text(svg, encoding="utf-8")
+
+
+def _material_subpaths(pattern: Pattern) -> list[str]:
+    """Subpaths of ``union(polygons) - union(holes)`` clipped to the sheet, one per ring."""
+    material = shapely.union_all([shapely.Polygon(p) for p in pattern.polygons])
+    if pattern.holes:
+        holes = shapely.union_all([shapely.Polygon(p) for p in pattern.holes])
+        material = material.difference(holes)
+    material = material.intersection(shapely.box(0.0, 0.0, pattern.width_mm, pattern.height_mm))
+    subpaths: list[str] = []
+    for part in shapely.get_parts(material):
+        if not isinstance(part, shapely.Polygon) or part.is_empty:
+            continue  # lines/points left by touching boundaries have no area
+        subpaths.append(_subpath(tuple(part.exterior.coords)[:-1], positive=True))
+        subpaths.extend(_subpath(tuple(ring.coords)[:-1], positive=False) for ring in part.interiors)
+    return subpaths
 
 
 def save_preview(

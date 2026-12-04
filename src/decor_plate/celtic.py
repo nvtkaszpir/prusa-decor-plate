@@ -63,6 +63,9 @@ KAPPA = 4 / 3 * math.tan(math.pi / 8) / math.sqrt(2)
 ARC_SAMPLES = 16
 """Polyline segments per corner arc."""
 
+JOIN_TOLERANCE_MM = 1e-3
+"""Simplification tolerance that removes the notches where buffered arcs of one piece meet."""
+
 Arc = tuple[int, int, int, int]
 """``(i, j, di, dj)``: the arc of cell ``(i, j)`` cutting off its corner node ``(i + di, j + dj)``."""
 
@@ -285,10 +288,17 @@ def _pieces(g: _Grid, arcs: list[Arc]) -> list[_Piece]:
 def _piece_shape(
     piece: _Piece, curves: dict[Arc, np.ndarray], cutters: dict[tuple[bool, int, int], BaseGeometry], ribbon_mm: float
 ) -> BaseGeometry:
+    """The piece's ribbon: its arcs buffered, the end arcs cut back from the over-strand, smoothed at the joins.
+
+    Uniting separately buffered arcs leaves microscopic notches where two arcs meet; a dilation by
+    min_feature / 2 closes over such a notch into a sub-minimum material tongue, so the union is
+    simplified by ``JOIN_TOLERANCE_MM`` to remove them.  Only the end arcs are cut: a strand may pass
+    over its own under-crossing elsewhere in the piece.
+    """
     ribbons = [LineString(curves[arc]).buffer(ribbon_mm / 2) for arc in piece.arcs]
     ribbons[0] = ribbons[0].difference(cutters[_junction(*piece.start)])
     ribbons[-1] = ribbons[-1].difference(cutters[_junction(*piece.end)])
-    return shapely.union_all(ribbons)
+    return shapely.union_all(ribbons).simplify(JOIN_TOLERANCE_MM)
 
 
 def _cutters(

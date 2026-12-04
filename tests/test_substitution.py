@@ -169,12 +169,19 @@ def test_mean_tile_area_matches_tile_mm(tiling: str) -> None:
 
 @pytest.mark.parametrize("tiling", TILINGS)
 def test_holes_are_separated_by_the_line_width(tiling: str) -> None:
+    """Holes of different tiles keep the full border line between them; a tile pinched at a sub-minimum
+    neck may split into several holes, which only need the ``min_feature`` bridge between them."""
     params = SubstitutionParams(tiling=tiling, **SMALL)
     holes = np.array([ShapelyPolygon(h) for h in generate(params).holes], dtype=object)
     assert len(holes) > 0
     assert shapely.is_valid(holes).all()
+    _, tiles, _ = tile(params)
+    hole_idx, tile_idx = shapely.STRtree(tiles).query(shapely.point_on_surface(holes), predicate="within")
+    assert np.array_equal(hole_idx, np.arange(len(holes)))  # each hole lies in exactly one tile
     left, right = shapely.STRtree(holes).query(holes, predicate="dwithin", distance=params.line_mm - 1e-3)
-    assert np.array_equal(left, right)
+    close = left != right
+    assert np.array_equal(tile_idx[left[close]], tile_idx[right[close]])
+    assert (shapely.distance(holes[left[close]], holes[right[close]]) >= params.min_feature_mm - 1e-6).all()
 
 
 @pytest.mark.parametrize("tiling", TILINGS)

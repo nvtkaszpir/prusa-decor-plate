@@ -18,10 +18,23 @@ from decor_plate import cache
 from decor_plate.patterns import DESCRIPTIONS, PATTERNS
 from decor_plate.render import rasterize, save_gallery, save_png, save_preview, save_svg
 from decor_plate.spec import Pattern
-from decor_plate.validate import validate
+from decor_plate.validate import Report, validate, validate_vector
 
 SHEET_FIELDS = frozenset({"width_mm", "height_mm", "frame_mm", "min_feature_mm", "min_gap_mm"})
 """Params fields fixed by the contest rules; never exposed as options."""
+
+MIN_VALIDATE_DPI = 300.0
+"""Lowest ``--validate-dpi`` accepted; coarser rasters let clearly sub-minimum features through."""
+
+INVERT_NOTE = "note: --invert, material is WHITE in the files"
+
+
+def _validate_dpi(value: str) -> float:
+    dpi = float(value)
+    if dpi < MIN_VALIDATE_DPI:
+        raise argparse.ArgumentTypeError(f"must be at least {MIN_VALIDATE_DPI:g}, got {value}")
+    return dpi
+
 
 _HELP = {float: "number", int: "integer", bool: "flag", str: "text"}
 
@@ -30,8 +43,15 @@ def _common_options() -> argparse.ArgumentParser:
     o = argparse.ArgumentParser(add_help=False)
     g = o.add_argument_group("output options")
     g.add_argument("--out", type=Path, default=Path("out"), metavar="DIR", help="output directory")
-    g.add_argument("--dpi", type=float, default=600.0, help="production PNG resolution")
-    g.add_argument("--validate-dpi", type=float, default=300.0, help="validation raster resolution")
+    g.add_argument(
+        "--dpi", type=float, default=635.0, help="production PNG resolution (635 = 25 px/mm, exact sheet size)"
+    )
+    g.add_argument(
+        "--validate-dpi",
+        type=_validate_dpi,
+        default=MIN_VALIDATE_DPI,
+        help=f"validation raster resolution (at least {MIN_VALIDATE_DPI:g})",
+    )
     g.add_argument("--invert", action="store_true", help="render material white instead of black")
     g.add_argument("--no-validate", action="store_true", help="skip the contest rule checks")
     g.add_argument("--no-preview", action="store_true", help="skip the preview image")
@@ -157,34 +177,45 @@ def _generate(name: str, options: dict[str, Any]) -> Pattern | None:
         return None
 
 
-def _export(pattern: Pattern, args: argparse.Namespace) -> bool:
-    """Write the outputs, then validate unless disabled; return whether the pattern passed."""
-    print(f"pattern: {pattern.name} " + " ".join(f"{k}={v}" for k, v in pattern.meta.items()))
-    out: Path = args.out
-    out.mkdir(parents=True, exist_ok=True)
+def _check(pattern: Pattern, dpi: float) -> Report:
+    """Raster checks against the contest sheet at ``dpi`` plus the exact vector checks, combined."""
+    raster = validate(rasterize(pattern, dpi), dpi)
+    vector = validate_vector(pattern)
+    return Report(checks=raster.checks + vector.checks, warnings=raster.warnings + vector.warnings)
 
-    png = out / f"{pattern.name}.png"
+
+def _export(pattern: Pattern, args: argparse.Namespace) -> bool:
+    """Validate unless disabled, then write the outputs only if the pattern passed; return whether it did."""
+    print(f"pattern: {pattern.name} " + " ".join(f"{k}={v}" for k, v in pattern.meta.items()))
+    files = _outputs(pattern.name, args)
+    ok = True
+    if not args.no_validate:
+        report = _check(pattern, args.validate_dpi)
+        print(report)
+        ok = report.ok
+    if args.invert:
+        print(INVERT_NOTE)
+    if not ok:
+        for path in files:
+            if path.is_file():
+                path.unlink()
+                print(f"removed stale {path}")
+        print("not written (FAIL): " + ", ".join(str(p) for p in files))
+        return False
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    png = files[0]
     save_png(rasterize(pattern, args.dpi), png, args.dpi, invert=args.invert, title=pattern.name)
     print(f"wrote {png}")
     if not args.no_svg:
-        svg = out / f"{pattern.name}.svg"
+        svg = args.out / f"{pattern.name}.svg"
         save_svg(pattern, svg, invert=args.invert)
         print(f"wrote {svg}")
     if not args.no_preview:
-        preview = out / f"{pattern.name}-preview.png"
+        preview = args.out / f"{pattern.name}-preview.png"
         save_preview(pattern, preview, width_px=args.preview_width, invert=args.invert)
         print(f"wrote {preview}")
-
-    if args.no_validate:
-        return True
-    report = validate(
-        rasterize(pattern, args.validate_dpi),
-        args.validate_dpi,
-        width_mm=pattern.width_mm,
-        height_mm=pattern.height_mm,
-    )
-    print(report)
-    return report.ok
+    return True
 
 
 def _run_one(args: argparse.Namespace) -> int:

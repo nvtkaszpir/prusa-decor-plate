@@ -11,7 +11,7 @@ from decor_plate.geometry import inner_box
 from decor_plate.inkblot import InkblotParams, Symmetry, generate
 from decor_plate.render import rasterize
 from decor_plate.spec import Pattern
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
@@ -61,9 +61,15 @@ def test_pattern_validates(symmetry: Symmetry) -> None:
 
 
 def test_default_full_sheet_validates() -> None:
-    pattern = generate(InkblotParams())
+    pattern = cached(InkblotParams())
     report = validate(rasterize(pattern, 200), 200)
     assert report.ok, str(report)
+
+
+def test_default_blots_have_no_white_neck_below_min_gap() -> None:
+    params = InkblotParams()
+    eroded = shapely.buffer(np.array(holes(params)), -(params.min_gap_mm / 2 - TOL), quad_segs=16)
+    assert (shapely.get_num_geometries(eroded) == 1).all()
 
 
 @pytest.mark.parametrize("symmetry", SYMMETRIES)
@@ -158,6 +164,25 @@ def test_seed_sweep_stays_valid(symmetry: Symmetry, seed: int) -> None:
     except ValueError:
         return
     report = validate(rasterize(pattern, 200), 200, **SMALL)
+    assert report.ok, str(report)
+
+
+@pytest.mark.parametrize(
+    ("symmetry", "seed"),
+    [
+        ("mirror", 1),
+        ("mirror", 2),
+        ("quad", 1),
+        ("quad", 5),
+        ("radial6", 2),
+        ("radial6", 3),
+        ("kaleido8", 2),
+        ("kaleido8", 3),
+    ],
+)
+def test_full_sheet_has_no_material_peninsula(symmetry: Symmetry, seed: int) -> None:
+    """Lobes wrapping a material knob used to pinch its neck below the minimum feature."""
+    report = validate_vector(cached(InkblotParams(symmetry=symmetry, seed=seed)))
     assert report.ok, str(report)
 
 

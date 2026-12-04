@@ -5,9 +5,9 @@ import pytest
 from shapely.geometry import LineString, Point
 from shapely.geometry import Polygon as ShapelyPolygon
 
-from decor_plate.labyrinth import DESIGNS, LabyrinthParams, centreline, generate, layout
+from decor_plate.labyrinth import DESIGNS, SPIRAL_ENTRY, LabyrinthParams, centreline, generate, layout
 from decor_plate.render import rasterize
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 
 KINDS = ["cretan", "chartres", "roman", "baltic"]
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
@@ -34,6 +34,13 @@ def test_defaults_validate() -> None:
     assert report.ok, str(report)
 
 
+def test_baltic_has_no_sub_minimum_neck_or_tongue() -> None:
+    # spiral-entry corridor: the neighbouring connector's corner and the lane joining it at a slant
+    # used to leave a 1.49 mm neck and an acute wall tip
+    report = validate_vector(generate(LabyrinthParams(kind="baltic")))
+    assert report.ok, str(report)
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_every_lane_is_walked_exactly_once_around(kind: str) -> None:
     quarters = Counter()
@@ -51,7 +58,8 @@ def test_centreline_visits_lanes_in_signature_order(kind: str) -> None:
     for p in centreline(lay):
         r = norm(p)
         lane = 0 if r > lay.radius(1) + 0.5 else n + 1 if r < lay.centre else round(lay.centre + n + 0.5 - r)
-        assert lane in (0, n + 1) or abs(r - lay.radius(lane)) < 1e-9  # vertices sit on lane centrelines
+        on_corridor = lay.design.spiral and math.isclose(p[0], SPIRAL_ENTRY)  # square-on end of the lane
+        assert lane in (0, n + 1) or on_corridor or abs(r - lay.radius(lane)) < 1e-9  # vertices sit on lanes
         if not visited or visited[-1] != lane:
             visited.append(lane)
     exit_ = (0,) if kind == "baltic" else ()

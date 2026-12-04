@@ -78,8 +78,9 @@ circle (centred on the sheet) covers the inner rectangle, is substituted ``n`` t
 bounding box misses the inner rectangle are dropped at every step. Tiles are scaled so their mean
 area (weighted by the limit tile frequencies of the substitution) is ``tile_mm ** 2``. Each tile
 clipped to the inner rectangle becomes a hole via ``cells_to_holes`` (inset by ``line_mm / 2``,
-opened with the fillet radius), which keeps holes ``line_mm`` apart and at least ``min_gap`` wide,
-so the material stays one connected region; slivers of very thin tiles stay solid.
+opened with the fillet radius), which keeps holes of different tiles ``line_mm`` apart and at least
+``min_gap`` wide; a tile pinched at a sub-minimum neck splits into holes separated by a ``min_feature``
+bridge. The material stays one connected region; slivers of very thin tiles stay solid.
 """
 
 from __future__ import annotations

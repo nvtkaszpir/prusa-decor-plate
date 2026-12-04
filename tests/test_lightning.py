@@ -232,3 +232,10 @@ def test_default_validates_on_the_full_sheet() -> None:
     p = LightningParams()
     report = validate(rasterize(generate(p), 200), 200, width_mm=p.width_mm, height_mm=p.height_mm)
     assert report.ok, str(report)
+
+
+def test_infill_default_passes_exact_vector_check():
+    # Round caps of strokes meeting at a node used to leave sub-micron dents read as material necks.
+    from decor_plate.validate import validate_vector
+
+    assert validate_vector(generate(LightningParams(style="infill"))).ok

@@ -9,7 +9,7 @@ from shapely.geometry import Polygon as ShapelyPolygon
 from decor_plate.pondice import Ice, PondiceParams, generate
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
@@ -114,6 +114,14 @@ def test_pancake_plates_show_broken_rim_grooves() -> None:
     assert thin.sum() > 2 * meta["plates"]
     assert meta["contacts"] >= meta["plates"]
     assert close_pairs(holes, params.min_feature_mm - TOL) == 0
+
+
+@pytest.mark.parametrize(("ice", "seed"), [("impact", 1)])
+def test_full_sheet_seeds_pass_vector_validation(ice: Ice, seed: int) -> None:
+    # impact seed 1 drew a star whose rays met no other crack: a floating island whose wedge holes lay
+    # inside the filled-in hole around it
+    report = validate_vector(cached(PondiceParams(ice=ice, seed=seed)))
+    assert report.ok, str(report)
 
 
 @pytest.mark.parametrize(

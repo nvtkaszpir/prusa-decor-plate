@@ -30,8 +30,10 @@ square) of radius ``R + n - c + 1/2`` around the centre of radius ``R``. A turn 
 and ``hi`` is a straight connector - radial on circles, perpendicular to the side on squares - offset
 from its axis so that turns nested inside it (on the same side of the same axis) stay one pitch
 further out and every connector keeps one pitch from the straight corridors on the axis (entrance,
-Baltic exit and spiral entry). The centre radius ``R`` grows until every connector fits and every
-arc between two turns is at least a pitch long.
+Baltic exit and spiral entry), measured half way to the lane's inner edge where a radial connector's
+corner leans closest to the corridor. A lane meeting a corridor (the spiral entry) ends in a straight
+run square-on to it, so the wall between them has no acute tip. The centre radius ``R`` grows until
+every connector fits and every arc between two turns is at least a pitch long.
 
 Why the contest rules hold: path passes are one pitch apart, so walls are ``wall >= min feature``
 wide and the path is ``path >= min gap`` wide; the white path of a labyrinth is one simply connected
@@ -63,7 +65,7 @@ Point2 = tuple[float, float]
 
 ARC_STEP = math.radians(1.5)
 """Angular step of sampled circle arcs."""
-MAX_SIN = 0.6
+MAX_SIN = 0.62
 """Largest sine of a connector's angle from its axis (keeps wall ends close to square-cut)."""
 MIN_ARC = 1.0
 """Shortest arc between two turns, in pitches."""
@@ -73,6 +75,8 @@ SPIRAL_ENTRY = 2.0
 """Offset of the Baltic spiral entry corridor from the entrance axis, in pitches (exit: one less)."""
 SPIRAL_ARCS = ((0.5, 3.5, 1), (-0.5, 2.5, -1), (0.5, 1.5, 1), (-0.5, 0.5, -1), (0.5, 0.5, 1), (-0.5, 1.5, -1), (0.5, 2.5, 1))
 """Semicircles ``(centre x, radius, half)`` of the double spiral, from the entry arm's end to the exit arm's end."""
+CORRIDOR_TAIL = 1.0
+"""Length of the straight end, in pitches, where a circle lane meets a corridor square-on (no acute wall tip)."""
 
 
 @dataclass(frozen=True)
@@ -207,6 +211,7 @@ def _layout(design: Design, centre: float) -> Layout | None:
             offsets[i] = SPIRAL_ENTRY
             continue
         r_in = _radius(design, centre, t.hi)
+        r_edge = r_in - 0.25  # corridor clearance radius: a radial connector's corner leans closest to the axis there
         # distances from the axis the connector must keep: one pitch beyond every corridor beside it
         clear = [
             (c.x if c.side in (0, t.side) else -c.x) + 1.0
@@ -214,9 +219,9 @@ def _layout(design: Design, centre: float) -> Layout | None:
         ]
         parent = _parent(ts, i, fixed)
         if circle:
-            if max(clear, default=0.0) > MAX_SIN * r_in:
+            if max(clear, default=0.0) > MAX_SIN * r_edge:
                 return None
-            angles = [math.asin(c / r_in) for c in clear]
+            angles = [math.asin(c / r_edge) for c in clear]
             if parent is not None:
                 angles.append(offsets[parent] + math.asin(1.0 / r_in))
             # alone at an axis: half the angle that keeps a pitch to a turn on the other side
@@ -310,6 +315,13 @@ def centreline(lay: Layout) -> list[Point2]:
     pts: list[Point2] = [_point(shape, lay.outer, 0.0)]
     for k, (lane, _) in enumerate(design.path):
         r = lay.radius(lane)
+        if shape == "circle" and lay.vertical[k]:
+            # end the arc square-on to the corridor: a straight run along the axis' normal
+            t = lay.turns[k]
+            tail = t.pos * math.pi / 2 + t.side * math.asin((lay.offsets[k] + CORRIDOR_TAIL) / r)
+            pts += _arc(shape, r, _start(lay, k, r), tail)
+            pts.append((_point(shape, r, _param(lay, k, r))[0], pts[-1][1]))
+            continue
         pts += _arc(shape, r, _start(lay, k, r), _param(lay, k, r))
     if design.spiral:
         exit_x = SPIRAL_ENTRY - 1

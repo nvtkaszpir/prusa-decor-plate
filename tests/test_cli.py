@@ -9,10 +9,10 @@ import pytest
 from PIL import Image
 
 from decor_plate.carbon import CarbonParams
-from decor_plate.cli import Job, all_jobs, build_parser, main, variant_jobs
+from decor_plate.cli import Job, _export, all_jobs, build_parser, main, variant_jobs
 from decor_plate.patterns import PATTERNS
-from decor_plate.render import save_gallery
-from decor_plate.spec import Pattern
+from decor_plate.render import rasterize, save_gallery
+from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
 
 
 def _subparser(name: str) -> argparse.ArgumentParser:
@@ -22,12 +22,62 @@ def _subparser(name: str) -> argparse.ArgumentParser:
 
 
 def test_carbon_writes_outputs_and_passes(tmp_path: Path) -> None:
-    argv = ["carbon", "--out", str(tmp_path), "--dpi", "100", "--validate-dpi", "150", "--preview-width", "800"]
+    argv = ["carbon", "--out", str(tmp_path), "--dpi", "100", "--validate-dpi", "300", "--preview-width", "800"]
     assert main(argv) == 0
     names = sorted(p.name for p in tmp_path.iterdir())
     assert len(names) == 3
     assert any(n.endswith("-preview.png") for n in names)
     assert any(n.endswith(".svg") for n in names)
+
+
+def _sheet(width_mm: float, height_mm: float, name: str) -> Pattern:
+    """A full sheet with a grid of 10 mm square holes at a 20 mm pitch (valid on the contest sheet)."""
+    rect = ((0.0, 0.0), (width_mm, 0.0), (width_mm, height_mm), (0.0, height_mm))
+    holes = tuple(
+        ((x, y), (x + 10.0, y), (x + 10.0, y + 10.0), (x, y + 10.0))
+        for x in range(10, int(width_mm) - 20, 20)
+        for y in range(10, int(height_mm) - 20, 20)
+    )
+    return Pattern(width_mm=width_mm, height_mm=height_mm, polygons=(rect,), name=name, holes=holes)
+
+
+def _export_args(tmp_path: Path, *extra: str) -> argparse.Namespace:
+    return build_parser().parse_args(["carbon", "--out", str(tmp_path), "--dpi", "30", "--no-preview", *extra])
+
+
+def test_dimensions_checked_against_contest_sheet(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _export(_sheet(SHEET_WIDTH_MM, SHEET_HEIGHT_MM, "good"), _export_args(tmp_path))
+    assert not _export(_sheet(SHEET_WIDTH_MM, 241.0, "short"), _export_args(tmp_path))
+    assert "[FAIL] dimensions" in capsys.readouterr().out
+
+
+def test_failing_pattern_writes_no_files(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "short.png").write_bytes(b"stale")
+    assert not _export(_sheet(SHEET_WIDTH_MM, 241.0, "short"), _export_args(tmp_path))
+    assert not any(tmp_path.iterdir())
+    out = capsys.readouterr().out
+    assert "RESULT: FAIL" in out
+    assert f"not written (FAIL): {tmp_path / 'short.png'}, {tmp_path / 'short.svg'}" in out
+
+
+def test_invert_prints_note(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _export(_sheet(SHEET_WIDTH_MM, SHEET_HEIGHT_MM, "inv"), _export_args(tmp_path, "--invert"))
+    assert "note: --invert, material is WHITE in the files" in capsys.readouterr().out
+    assert _export(_sheet(SHEET_WIDTH_MM, SHEET_HEIGHT_MM, "plain"), _export_args(tmp_path))
+    assert "WHITE" not in capsys.readouterr().out
+
+
+def test_low_validate_dpi_rejected(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["carbon", "--validate-dpi", "299"])
+    assert "--validate-dpi" in capsys.readouterr().err
+    assert build_parser().parse_args(["carbon", "--validate-dpi", "600"]).validate_dpi == 600.0
+
+
+def test_default_dpi_gives_exact_sheet_pixels() -> None:
+    dpi = build_parser().parse_args(["carbon"]).dpi
+    assert dpi == 635.0
+    assert rasterize(_sheet(SHEET_WIDTH_MM, SHEET_HEIGHT_MM, "exact"), dpi).shape == (6275, 6350)
 
 
 def test_maze_rejects_impossible_params(tmp_path: Path) -> None:
@@ -134,7 +184,7 @@ def test_only_rejects_unknown_name() -> None:
 def test_parallel_summary_matches_serial(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     def summary(jobs: str) -> list[str]:
         argv = ["all", "--only", "carbon,maze", "--jobs", jobs, "--out", str(tmp_path / jobs)]
-        argv += ["--dpi", "30", "--validate-dpi", "100", "--no-svg", "--no-preview"]
+        argv += ["--dpi", "30", "--validate-dpi", "300", "--no-svg", "--no-preview"]
         code = main(argv)
         lines = capsys.readouterr().out.strip().splitlines()
         return [str(code), *lines[-2:]]

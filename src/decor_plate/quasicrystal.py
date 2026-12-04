@@ -57,7 +57,16 @@ from decor_plate.fieldholes import (
     regions,
     separate_holes,
 )
-from decor_plate.geometry import fillet_radius, hole_pattern, inner_bounds, inner_box, notch_free, open_holes
+from decor_plate.geometry import (
+    CLOSING_QUAD_SEGS,
+    fillet_radius,
+    hole_pattern,
+    inner_bounds,
+    inner_box,
+    notch_free,
+    open_holes,
+)
+from decor_plate.geometry import coords as geometry_coords
 from decor_plate.spec import (
     FRAME_MM,
     MIN_FEATURE_MM,
@@ -238,6 +247,37 @@ def _contours(p: QuasicrystalParams, folds: int) -> list[ShapelyPolygon]:
     return [d.buffer(band / 2, cap_style="flat").intersection(inner) for d in _cut_apart(dashes, spacing)]
 
 
+NECK_MARGIN_MM = 0.05
+"""Extra width beyond min_feature given to a widened neck, clear of the exact check's tolerance."""
+
+
+def _widen_necks(holes: list[ShapelyPolygon], *, radius_mm: float, min_feature_mm: float) -> list[ShapelyPolygon]:
+    """Trim holes that wrap a material peninsula attached through a neck thinner than ``min_feature_mm``.
+
+    Dilating such a hole by half the minimum closes the neck and leaves an interior ring around the
+    peninsula. The neck is the material near both that ring and the material outside the dilation
+    (the peninsula's rim is a whole hole width away from the outside); the hole loses everything within
+    half the minimum (plus a margin) of the neck and is re-opened with ``radius_mm``, so the neck
+    becomes a bar at least ``min_feature_mm`` wide and the peninsula and the hole keep their shape.
+    """
+    r = min_feature_mm / 2
+    out: list[ShapelyPolygon] = []
+    for hole in holes:
+        grown = shapely.get_parts(hole.buffer(r, quad_segs=CLOSING_QUAD_SEGS)).tolist()
+        rings = [ring for part in grown for ring in part.interiors]
+        if not rings:
+            out.append(hole)
+            continue
+        trapped = shapely.union_all([ShapelyPolygon(ring) for ring in rings])
+        filled = shapely.union_all([ShapelyPolygon(part.exterior) for part in grown])
+        outside = shapely.box(*filled.buffer(4 * r).bounds).difference(filled)
+        neck = trapped.buffer(2 * r).intersection(outside.buffer(2 * r)).difference(hole)
+        trimmed = hole.difference(neck.buffer(r + NECK_MARGIN_MM, quad_segs=CLOSING_QUAD_SEGS))
+        cut = open_holes([trimmed], inset_mm=0.0, radius_mm=radius_mm, min_feature_mm=min_feature_mm)
+        out.extend(ShapelyPolygon(c) for c in cut)
+    return out
+
+
 def generate(params: QuasicrystalParams) -> Pattern:
     """Build the quasicrystal pattern; raises ``ValueError`` if the minimum feature/gap rules cannot be met."""
     p = params
@@ -250,6 +290,8 @@ def generate(params: QuasicrystalParams) -> Pattern:
     else:
         cut = open_holes(_contours(p, folds), inset_mm=0.0, radius_mm=radius, min_feature_mm=p.min_feature_mm)
         holes = [cut[i] for i in notch_free([ShapelyPolygon(c) for c in cut], p.min_feature_mm)]
+    widened = _widen_necks([ShapelyPolygon(h) for h in holes], radius_mm=radius, min_feature_mm=p.min_feature_mm)
+    holes = [geometry_coords(h) for h in widened]
 
     meta: dict[str, object] = {
         "symmetry": p.symmetry,

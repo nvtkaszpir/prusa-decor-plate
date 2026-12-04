@@ -162,6 +162,9 @@ min / 2 + MARGIN_MM) keep it whole despite pixel rounding."""
 ISLAND_AREA_LINES = 3.0
 """Black islands smaller than this many ``pitch_mm x line_mm`` rectangles are deleted, larger ones bridged."""
 
+NECK_ROUNDS = 4
+"""Most rounds of cutting holes back at material necks in ``_widen_necks``."""
+
 
 @dataclass(frozen=True)
 class HatchingParams:
@@ -385,7 +388,38 @@ def _raster_holes(black: np.ndarray, p: HatchingParams, bounds: tuple[float, flo
     clipped = [region.intersection(inner) for region in regions(white, x, y)]
     radius = fillet_radius(0.0, p.min_gap_mm)
     cut = open_holes(clipped, inset_mm=0.0, radius_mm=radius, min_feature_mm=p.min_feature_mm)
-    return _separate(cut, radius, p.min_feature_mm)
+    # Widening only removes white, so it keeps the separation; separating can leave new necks.
+    return _widen_necks(_separate(cut, radius, p.min_feature_mm), radius, p.min_feature_mm)
+
+
+def _widen_necks(cut: list[Polygon], radius_mm: float, min_feature_mm: float) -> list[Polygon]:
+    """Cut each hole back where it wraps a material peninsula hanging on a neck < ``min_feature_mm``.
+
+    The raster black is a union of feature-size disks, and two of them barely overlapping leave such a
+    neck between two arms of one hole. Growing the hole by half the minimum then encloses a pocket;
+    the white within half the minimum of the closing's fill next to that pocket is removed and the
+    hole re-opened, until no pocket is left.
+    """
+    half = min_feature_mm / 2 + SEPARATION_MARGIN_MM
+    holes: list[Polygon] = []
+    pending = list(cut)
+    for _ in range(NECK_ROUNDS):
+        retry: list[Polygon] = []
+        for hole in pending:
+            shape = ShapelyPolygon(hole)
+            grown = shape.buffer(half, quad_segs=QUAD_SEGS)
+            if not grown.interiors:
+                holes.append(hole)
+                continue
+            pockets = shapely.union_all([ShapelyPolygon(ring).buffer(half, quad_segs=QUAD_SEGS) for ring in grown.interiors])
+            fill = shapely.get_parts(grown.buffer(-half, quad_segs=QUAD_SEGS).difference(shape))
+            necks = shapely.union_all(fill[shapely.intersects(fill, pockets)])
+            trimmed = shape.difference(necks.buffer(half, quad_segs=QUAD_SEGS))
+            retry.extend(open_holes([trimmed], inset_mm=0.0, radius_mm=radius_mm, min_feature_mm=min_feature_mm))
+        if not retry:
+            return holes
+        pending = retry
+    raise ValueError("could not widen the material necks of the hatching; use a larger pitch_mm or line_mm")
 
 
 def _separate(cut: list[Polygon], radius_mm: float, min_feature_mm: float) -> list[Polygon]:

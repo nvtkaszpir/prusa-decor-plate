@@ -9,7 +9,7 @@ from shapely.geometry import Polygon as ShapelyPolygon
 from decor_plate.camo import LOZENGE_CELLS, CamoParams, Scheme, generate
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
@@ -251,6 +251,14 @@ def test_seed_sweep_is_valid_or_refused(scheme: str) -> None:
             continue
         report = validate(rasterize(pattern, 200), 200, **SMALL)
         assert report.ok, f"seed {seed}\n{report}"
+
+
+@pytest.mark.parametrize(("scheme", "seed"), [("splinter", 1), ("splinter", 2), ("splinter", 4), ("splinter", 5), ("fleck", 4), ("fleck", 5)])
+def test_full_sheet_seeds_pass_vector_validation(scheme: str, seed: int) -> None:
+    # splinter: rain dashes used to land on black islands inside shards, which the shard holes fill as cut;
+    # fleck: polygonal re-dilation used to leave a crumb of hole core behind a 1.48 mm white neck.
+    report = validate_vector(generated(CamoParams(scheme=scheme, seed=seed)))
+    assert report.ok, f"{scheme} seed {seed}\n{report}"
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)

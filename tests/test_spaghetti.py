@@ -9,7 +9,7 @@ from shapely.geometry import Polygon as ShapelyPolygon
 from decor_plate.render import rasterize
 from decor_plate.spaghetti import SpaghettiParams, Style, centerlines, generate
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
@@ -48,6 +48,15 @@ def test_default_sheet_passes_validation() -> None:
     pattern = generate(SpaghettiParams())
     assert (pattern.width_mm, pattern.height_mm) == (SHEET_WIDTH_MM, SHEET_HEIGHT_MM)
     report = validate(rasterize(pattern, 200), 200)
+    assert report.ok, str(report)
+
+
+@pytest.mark.parametrize(("style", "seed"), [("curly", 3)])
+def test_full_sheet_seeds_pass_vector_validation(style: Style, seed: int) -> None:
+    # curly seed 3: rounding a hole to 0.1 um once swapped two arc vertices into a zero-width spike.
+    pattern = generate(SpaghettiParams(style=style, seed=seed))
+    assert all(ShapelyPolygon(hole).is_valid for hole in pattern.holes)
+    report = validate_vector(pattern)
     assert report.ok, str(report)
 
 

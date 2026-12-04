@@ -49,6 +49,7 @@ from scipy import ndimage
 from shapely import unary_union
 from shapely.geometry import LineString, Point
 from shapely.geometry import Polygon as ShapelyPolygon
+from shapely.geometry.base import BaseGeometry
 from shapely.ops import substring
 
 from decor_plate.geometry import (
@@ -381,6 +382,12 @@ def _dashes(line: LineString, closed: bool, phase: float, p: WoodgrainParams) ->
     return [substring(line, a, b) for a, b in spans if b - a >= shortest]
 
 
+def _curls(band: BaseGeometry, min_feature_mm: float) -> bool:
+    """Whether ``band`` wraps material through a mouth narrower than ``min_feature_mm``."""
+    closed = band.buffer(min_feature_mm / 2)
+    return any(len(part.interiors) for part in getattr(closed, "geoms", [closed]))
+
+
 def generate(params: WoodgrainParams) -> Pattern:
     """Build the wood grain pattern; raises ``ValueError`` if the minimum feature/gap rules cannot be met."""
     p = params
@@ -399,6 +406,9 @@ def generate(params: WoodgrainParams) -> Pattern:
 
     inner = inner_box(p.width_mm, p.height_mm, p.frame_mm)
     bands = [dash.buffer(p.band_mm / 2, cap_style="flat").intersection(inner) for dash in dashes]
+    # A dash curling round a tight eye or swirl leaves its bridge too narrow on the inside of the
+    # curve: the band then hugs a material tongue through a sub-minimum mouth. Drop such bands.
+    bands = [band for band in bands if not _curls(band, p.min_feature_mm)]
     if extra:
         keep_out = unary_union(extra).buffer(p.min_feature_mm + KEEP_OUT_MARGIN_MM)
         bands = [band.difference(keep_out) for band in bands] + [shape.intersection(inner) for shape in extra]
