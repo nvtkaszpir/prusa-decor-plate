@@ -1,3 +1,4 @@
+import math
 from dataclasses import replace
 
 import numpy as np
@@ -10,7 +11,7 @@ from decor_plate.validate import validate
 from decor_plate.waves import WavesParams, centerlines, generate
 
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
-STYLES = ("bulge", "ripple", "sine")
+STYLES = ("bulge", "ripple", "sine", "zigzag", "interference", "chirp")
 TOL = 1e-3
 
 
@@ -92,9 +93,52 @@ def test_sine_lines_repeat_every_wavelength() -> None:
         np.testing.assert_allclose(heights, shifted, atol=0.05)
 
 
+def test_zigzag_is_straight_chevrons_with_sharp_mitred_apexes() -> None:
+    params = WavesParams(**SMALL, style="zigzag", wavelength_mm=40.0)
+    lines = centerlines(params)
+    flat = centerlines(replace(params, amplitude_mm=0.0))
+    slope = 4 * params.amplitude_mm / params.wavelength_mm
+    cx = params.width_mm / 2
+    for line, rest in zip(lines, flat):
+        xy = shapely.get_coordinates(line)
+        np.testing.assert_allclose(np.abs(np.diff(xy[:, 1]) / np.diff(xy[:, 0])), slope, atol=TOL)
+        assert height_at(line, cx) - height_at(rest, cx) == pytest.approx(params.amplitude_mm)
+    white = shapely.union_all([ShapelyPolygon(h) for h in generate(params).holes])
+    apex = height_at(lines[len(lines) // 2], cx)
+    mitre = params.line_mm / 2 * math.hypot(1, slope)  # a round join reaches only line_mm / 2 below the apex
+    assert not white.covers(shapely.Point(cx, apex + (params.line_mm / 2 + mitre) / 2))
+    assert white.covers(shapely.Point(cx, apex + mitre + 0.1))
+
+
+def test_interference_beats_between_calm_and_full_swings() -> None:
+    params = WavesParams(style="interference")
+    lines = centerlines(params)
+    mid = len(lines) // 2
+    xy = shapely.get_coordinates(lines[mid])
+    shift = np.abs(xy[:, 1] - shapely.get_coordinates(centerlines(replace(params, amplitude_mm=0.0))[mid])[:, 1])
+    swings = [shift[np.abs(xy[:, 0] - c) < 20].max() for c in range(25, 240, 40)]
+    assert max(swings) > 0.85 * params.amplitude_mm
+    assert min(swings) < 0.5 * params.amplitude_mm
+
+
+def test_chirp_waves_tighten_from_left_to_right() -> None:
+    params = WavesParams(style="chirp")
+    lines = centerlines(params)
+    flat = centerlines(replace(params, amplitude_mm=0.0))
+    for line, rest in zip(lines[::10], flat[::10]):
+        xy = shapely.get_coordinates(line)
+        above = xy[:, 1] > shapely.get_coordinates(rest)[:, 1]
+        crossings = xy[np.nonzero(np.diff(above))[0], 0]
+        half_waves = np.diff(crossings)
+        assert len(half_waves) >= 5
+        assert np.all(np.diff(half_waves) < 0)
+        assert half_waves[0] > 1.8 * half_waves[-1]
+
+
 @pytest.mark.parametrize(
     ("override", "message"),
     [
+        ({"style": "zigzag", "amplitude_mm": 30.0, "pitch_mm": 3.5}, "amplitude_mm <= "),
         ({"style": "sine", "amplitude_mm": 40.0, "pitch_mm": 3.5}, "amplitude_mm <= "),
         ({"style": "ripple", "amplitude_mm": 40.0, "pitch_mm": 3.5}, "amplitude_mm <= "),
         ({"line_mm": 1.0}, "min_feature"),
@@ -111,7 +155,7 @@ def test_infeasible_params_raise(override: dict[str, object], message: str) -> N
 
 @pytest.mark.parametrize(
     "params",
-    [WavesParams(), WavesParams(**SMALL, style="ripple"), WavesParams(**SMALL, style="sine")],
+    [WavesParams(), *(WavesParams(**SMALL, style=style) for style in STYLES[1:])],
     ids=STYLES,
 )
 def test_pattern_passes_contest_validation(params: WavesParams) -> None:

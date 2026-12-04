@@ -2,12 +2,14 @@
 
 Two chemicals U and V react (``U + 2V -> 3V``) and diffuse; U is fed in at rate ``feed`` and V
 removed at rate ``feed + kill`` (https://www.4rknova.com/blog/2026/02/15/reaction-diffusion).
-Each style is a (feed, kill) preset: isolated spots, fingerprint stripes or a branching coral
-labyrinth.  The simulation runs on a periodic grid over the inner rectangle whose cell size
-follows ``feature_mm``; the concentration field is upsampled to a fine raster, thresholded at
-its mid value and cleaned up there, then vectorised.
+Each style is a (feed, kill) preset: isolated spots, fingerprint stripes, a branching coral
+labyrinth, or short separate worms (the high-feed worms of Robert Munafo's xmorphia map of
+Pearson's classes, http://mrob.com/pub/comp/xmorphia).  The simulation runs on a periodic grid
+over the inner rectangle whose cell size follows ``feature_mm``; the concentration field is
+upsampled to a fine raster, thresholded at its mid value and cleaned up there, then vectorised.
+Each preset runs its own step count, just long enough for its pattern to fill the grid and settle.
 
-The phase that does not percolate becomes white: V spots and stripes are cut out of a U
+The phase that does not percolate becomes white: V spots, stripes and worms are cut out of a U
 background, while the coral's V network is so branched that it is kept as material and the U
 pockets between its branches are cut out instead.
 
@@ -34,10 +36,10 @@ from typing import Literal, NamedTuple
 
 import numpy as np
 import shapely
-from contourpy import FillType, contour_generator
 from scipy import ndimage
 from shapely.geometry import Polygon as ShapelyPolygon
 
+from decor_plate.fieldholes import RASTER_MM, SEPARATION_MARGIN_MM, bridge, opening, radius_px, regions
 from decor_plate.geometry import fillet_radius, hole_pattern, inner_bounds, inner_box, open_holes
 from decor_plate.spec import (
     FRAME_MM,
@@ -49,26 +51,32 @@ from decor_plate.spec import (
     Polygon,
 )
 
-Style = Literal["spots", "stripes", "coral"]
+Style = Literal["spots", "stripes", "coral", "worms"]
 
 
 class _Preset(NamedTuple):
     feed: float
     kill: float
     white_v: bool  # True: high-V regions are cut out; False: the low-V pockets are
+    diffusion: float  # fraction of Karl Sims' diffusion rates (SIMS_DIFFUSION_U, SIMS_DIFFUSION_V)
     cells: float  # simulation cells across one white spot or stripe
+    steps: int  # default step count: enough for the pattern to fill the grid and settle
 
 
 PRESETS: dict[str, _Preset] = {
-    "spots": _Preset(0.035, 0.065, True, 6.5),
-    "stripes": _Preset(0.035, 0.06, True, 4.6),
-    "coral": _Preset(0.0545, 0.062, False, 5.3),
+    "spots": _Preset(0.035, 0.065, True, 0.25, 4.6, 5000),
+    "stripes": _Preset(0.035, 0.06, True, 0.25, 3.25, 4000),
+    "coral": _Preset(0.0545, 0.062, False, 0.25, 3.75, 4000),
+    "worms": _Preset(0.078, 0.061, True, 0.5, 4.6, 6000),
 }
+"""Lower diffusion forms the same pattern about sqrt(diffusion) as wide in cells, so a coarser and much
+cheaper grid; the worms' rounded ends turn blocky below half of Sims' rates.  Spots fill the grid by
+splitting from the seeds after about 5000 steps, stripes and coral settle by 4000 (they only coarsen
+slowly afterwards), and the worms keep growing until about 6000."""
 
-DIFFUSION_U = 0.5
-DIFFUSION_V = 0.25
-"""Diffusion rates per step with the 9-point Laplacian below and time step 1: half of Karl Sims' rates,
-which forms the same patterns about 1/sqrt(2) as wide in cells, so the grid needs half the cells."""
+SIMS_DIFFUSION_U = 1.0
+SIMS_DIFFUSION_V = 0.5
+"""Karl Sims' diffusion rates per step with the 9-point Laplacian below and time step 1."""
 
 LAPLACIAN_EDGE = 0.2
 LAPLACIAN_CORNER = 0.05
@@ -83,30 +91,12 @@ SEED_CELLS = 3
 V_FLOOR = 1e-6
 """Lower bound for V: keeps the decaying background out of float32 subnormals, which are very slow."""
 
-RASTER_MM = 0.1
-"""Pixel size of the cleanup raster."""
-
-MARGIN_MM = 0.1
-"""Extra raster opening radius covering the contour smoothing and simplification."""
-
-SMOOTH_PX = 1.0
-"""Gaussian sigma applied to the cleaned mask before contouring at 0.5."""
-
-SIMPLIFY_MM = 0.02
-"""Tolerance for simplifying the contoured hole outlines."""
-
-CLEANUP_ROUNDS = 2
-"""Alternating white/black opening rounds on the raster."""
-
-SEPARATION_MARGIN_MM = 0.01
-"""Extra trim distance between holes: buffer arcs are polygons slightly inside the true circle."""
-
 
 @dataclass(frozen=True)
 class ReactionParams:
-    style: Style = "coral"  # Gray-Scott preset: spots, fingerprint stripes or coral labyrinth
+    style: Style = "coral"  # Gray-Scott preset: spots, fingerprint stripes, coral labyrinth or worms
     feature_mm: float = 4.0  # approximate width of a white spot or stripe; sets the simulation cell size
-    steps: int = 6000  # simulation time steps
+    steps: int = 0  # simulation time steps; 0 uses the style's own settling count (PRESETS)
     seed: int = 0
     width_mm: float = SHEET_WIDTH_MM
     height_mm: float = SHEET_HEIGHT_MM
@@ -129,83 +119,80 @@ def _validate(p: ReactionParams) -> None:
         )
 
 
-def _laplacian(
-    padded: np.ndarray, rate: np.float32, out: np.ndarray, vertical: np.ndarray, scratch: np.ndarray
-) -> None:
-    """``rate`` times the 9-point Laplacian of ``padded``'s interior into ``out``, with periodic boundaries.
+class _Field:
+    """A periodic float32 field stored with a one-cell border, flat, plus one spare element at each end.
 
-    ``padded`` has a one-cell border that is refreshed here; ``vertical`` and ``scratch`` are work buffers.
+    Every stencil term is then a contiguous 1-D slice over whole padded rows (the shifts by +-1 wrap
+    into the neighbouring row only at the border columns, whose values are refreshed before use).
+    """
+
+    def __init__(self, shape: tuple[int, int], value: float) -> None:
+        ny, nx = shape
+        self.width = nx + 2
+        self.flat = np.full((ny + 2) * self.width + 2, value, np.float32)
+        self.grid = self.flat[1:-1].reshape(ny + 2, self.width)
+        self.rows = self.flat[1 + self.width : -1 - self.width]  # the padded rows 1..ny
+
+    def wrap(self) -> None:
+        """Copy the opposite edges into the border (periodic boundaries)."""
+        g = self.grid
+        g[0, 1:-1] = g[-2, 1:-1]
+        g[-1, 1:-1] = g[1, 1:-1]
+        g[:, 0] = g[:, -2]
+        g[:, -1] = g[:, 1]
+
+
+def _diffuse(
+    src: _Field, rate: float, centre: float, out: np.ndarray, vertical: np.ndarray, edges: np.ndarray
+) -> None:
+    """``rate`` times the 9-point Laplacian's neighbour terms plus ``centre`` times ``src``, into ``out``.
+
+    ``out`` covers ``src.rows``; ``vertical`` (two longer) and ``edges`` are work buffers.
     Writing into preallocated buffers avoids allocating (and page-faulting) fresh arrays every step.
     """
-    padded[0, 1:-1] = padded[-2, 1:-1]
-    padded[-1, 1:-1] = padded[1, 1:-1]
-    padded[:, 0] = padded[:, -2]
-    padded[:, -1] = padded[:, 1]
-    np.add(padded[:-2], padded[2:], out=vertical)
-    np.add(vertical[:, :-2], vertical[:, 2:], out=out)
+    src.wrap()
+    f, w, n = src.flat, src.width, out.size
+    np.add(f[: n + 2], f[2 * w : 2 * w + n + 2], out=vertical)
+    np.add(vertical[:-2], vertical[2:], out=out)
     out *= np.float32(LAPLACIAN_CORNER * rate)
-    np.add(vertical[:, 1:-1], padded[1:-1, :-2], out=scratch)
-    scratch += padded[1:-1, 2:]
-    scratch *= np.float32(LAPLACIAN_EDGE * rate)
-    out += scratch
-    np.multiply(padded[1:-1, 1:-1], rate, out=scratch)
-    out -= scratch
+    np.add(vertical[1:-1], f[w : w + n], out=edges)
+    edges += f[w + 2 : w + 2 + n]
+    edges *= np.float32(LAPLACIAN_EDGE * rate)
+    out += edges
+    np.multiply(src.rows, np.float32(centre), out=edges)
+    out += edges
 
 
 def _simulate(shape: tuple[int, int], preset: _Preset, steps: int, rng: np.random.Generator) -> np.ndarray:
-    """V concentration after ``steps`` Gray-Scott steps from random square seeds in a U = 1 field."""
-    ny, nx = shape
-    u_padded = np.ones((ny + 2, nx + 2), np.float32)
-    v_padded = np.zeros((ny + 2, nx + 2), np.float32)
-    u, v = u_padded[1:-1, 1:-1], v_padded[1:-1, 1:-1]
+    """V concentration after ``steps`` Gray-Scott steps from random square seeds in a U = 1 field.
+
+    Each explicit Euler step writes the new U and V into the other buffer of a pair: the decay terms
+    -feed * U and -(feed + kill) * V fold into the Laplacian's centre weight.
+    """
+    us, vs = [_Field(shape, 1.0) for _ in range(2)], [_Field(shape, 0.0) for _ in range(2)]
     seeds = rng.random(shape) < SEED_COVERAGE / SEED_CELLS**2
     seeded = ndimage.binary_dilation(seeds, np.ones((SEED_CELLS, SEED_CELLS), bool))
-    u[seeded] = 0.5
-    v[seeded] = 0.5
+    us[0].grid[1:-1, 1:-1][seeded] = 0.5
+    vs[0].grid[1:-1, 1:-1][seeded] = 0.5
 
-    feed, removal, floor = np.float32(preset.feed), np.float32(preset.feed + preset.kill), np.float32(V_FLOOR)
-    rate_u, rate_v = np.float32(DIFFUSION_U), np.float32(DIFFUSION_V)
-    vertical = np.empty((ny, nx + 2), np.float32)
-    scratch, uvv, du, dv = (np.empty(shape, np.float32) for _ in range(4))
-    for _ in range(steps):
-        np.multiply(v, v, out=uvv)
-        uvv *= u
-        _laplacian(u_padded, rate_u, du, vertical, scratch)
-        du -= uvv
-        np.subtract(1, u, out=scratch)
-        scratch *= feed
-        du += scratch
-        _laplacian(v_padded, rate_v, dv, vertical, scratch)
-        dv += uvv
-        np.multiply(v, removal, out=scratch)
-        dv -= scratch
-        v += dv
-        np.maximum(v, floor, out=v)
-        u += du
-    return v
-
-
-def _opening(mask: np.ndarray, radius_px: float) -> np.ndarray:
-    """Morphological opening with a disk via Euclidean distance transforms."""
-    eroded = ndimage.distance_transform_edt(mask) > radius_px
-    return ndimage.distance_transform_edt(~eroded) <= radius_px
-
-
-def _radius_px(width_mm: float) -> float:
-    """Raster opening radius keeping parts at least ``width_mm`` wide, plus the smoothing margin."""
-    return (width_mm / 2 + MARGIN_MM) / RASTER_MM
-
-
-def _bridge(white: np.ndarray, p: tuple[int, int], q: tuple[int, int], radius_px: float) -> None:
-    """Paint a black capsule of ``radius_px`` around the segment from pixel ``p`` to pixel ``q`` into ``white``."""
-    (py, px), (qy, qx) = p, q
-    reach = math.ceil(radius_px)
-    y0, x0 = max(0, min(py, qy) - reach), max(0, min(px, qx) - reach)
-    yy, xx = np.ogrid[y0 : max(py, qy) + reach + 1, x0 : max(px, qx) + reach + 1]
-    dy, dx = qy - py, qx - px
-    t = np.clip(((yy - py) * dy + (xx - px) * dx) / (dy * dy + dx * dx), 0.0, 1.0)
-    inside = (yy - py - t * dy) ** 2 + (xx - px - t * dx) ** 2 <= radius_px**2
-    white[y0 : y0 + inside.shape[0], x0 : x0 + inside.shape[1]] &= ~inside
+    feed, floor = np.float32(preset.feed), np.float32(V_FLOOR)
+    rate_u, rate_v = preset.diffusion * SIMS_DIFFUSION_U, preset.diffusion * SIMS_DIFFUSION_V
+    centre_u = 1 - rate_u - preset.feed
+    centre_v = 1 - rate_v - preset.feed - preset.kill
+    n = us[0].rows.size
+    vertical = np.empty(n + 2, np.float32)
+    edges, uvv = np.empty(n, np.float32), np.empty(n, np.float32)
+    for step in range(steps):
+        (u, u_next), (v, v_next) = (us[step % 2], us[1 - step % 2]), (vs[step % 2], vs[1 - step % 2])
+        np.multiply(v.rows, v.rows, out=uvv)
+        uvv *= u.rows
+        _diffuse(u, rate_u, centre_u, u_next.rows, vertical, edges)
+        u_next.rows -= uvv
+        u_next.rows += feed
+        _diffuse(v, rate_v, centre_v, v_next.rows, vertical, edges)
+        v_next.rows += uvv
+        np.maximum(v_next.rows, floor, out=v_next.rows)
+    return vs[steps % 2].grid[1:-1, 1:-1].copy()
 
 
 def _bridge_islands(white: np.ndarray, radius_px: float) -> None:
@@ -218,35 +205,30 @@ def _bridge_islands(white: np.ndarray, radius_px: float) -> None:
     if count == 1:
         return
     main = labels[0, 0]
-    distance, nearest = ndimage.distance_transform_edt(labels != main, return_indices=True)
-    islands = [label for label in range(1, count + 1) if label != main]
-    for py, px in ndimage.minimum_position(distance, labels, islands):
-        _bridge(white, (py, px), (int(nearest[0, py, px]), int(nearest[1, py, px])), radius_px)
+    nearest = ndimage.distance_transform_edt(labels != main, return_distances=False, return_indices=True)
+    ys, xs = np.nonzero((labels != 0) & (labels != main))
+    island = labels[ys, xs]
+    to_y, to_x = nearest[0, ys, xs], nearest[1, ys, xs]
+    # Lexsort is stable, so each island's first pixel is its closest one, ties going to raster order.
+    order = np.lexsort(((to_y - ys) ** 2 + (to_x - xs) ** 2, island))
+    _, first = np.unique(island[order], return_index=True)
+    for k in order[first]:
+        bridge(white, (int(ys[k]), int(xs[k])), (int(to_y[k]), int(to_x[k])), radius_px)
 
 
 def _white_mask(field: np.ndarray, preset: _Preset, pad_px: int, p: ReactionParams) -> np.ndarray:
     """Cleaned white mask of the thresholded field, surrounded by ``pad_px`` of black (the frame).
 
-    Alternating openings drop white thinner than min_gap and black thinner than min_feature; then
-    every black island left is bridged to the rest, so all black is one union of wide-enough disks.
+    Openings drop white thinner than min_gap and then black thinner than min_feature; then every
+    black island left is bridged to the rest, so all black is one union of wide-enough disks.
     """
     threshold = (field.min() + field.max()) / 2
     white = np.pad(field > threshold if preset.white_v else field < threshold, pad_px, constant_values=False)
-    gap_px, feature_px = _radius_px(p.min_gap_mm), _radius_px(p.min_feature_mm)
-    for _ in range(CLEANUP_ROUNDS):
-        white = _opening(white, gap_px)
-        white = ~_opening(~white, feature_px)
+    feature_px = radius_px(p.min_feature_mm)
+    white = opening(white, radius_px(p.min_gap_mm))
+    white = ~opening(~white, feature_px)
     _bridge_islands(white, feature_px)
     return white
-
-
-def _regions(white: np.ndarray, x: np.ndarray, y: np.ndarray) -> list[ShapelyPolygon]:
-    """Exteriors of the white regions of ``white`` sampled at pixel centres ``x``, ``y`` (mm)."""
-    z = ndimage.gaussian_filter(white.astype(np.float32), SMOOTH_PX)
-    generator = contour_generator(x, y, z, fill_type=FillType.OuterOffset)
-    rings, offsets = generator.filled(0.5, 2.0)
-    shells = [ShapelyPolygon(points[: offset[1]]) for points, offset in zip(rings, offsets, strict=True)]
-    return [shell.simplify(SIMPLIFY_MM) for shell in shells]
 
 
 def _separate(cut: list[Polygon], radius_mm: float, min_feature_mm: float) -> list[Polygon]:
@@ -286,19 +268,20 @@ def generate(params: ReactionParams) -> Pattern:
     nx, ny = round((x1 - x0) / RASTER_MM), round((y1 - y0) / RASTER_MM)
     cell_mm = p.feature_mm / preset.cells
     grid = (max(1, round((y1 - y0) / cell_mm)), max(1, round((x1 - x0) / cell_mm)))
-    v = _simulate(grid, preset, p.steps, np.random.default_rng(p.seed))
+    steps = p.steps or preset.steps
+    v = _simulate(grid, preset, steps, np.random.default_rng(p.seed))
     # The periodic grid spans the inner rectangle exactly, so its cells are cell_mm up to rounding.
     field = ndimage.zoom(v, (ny / grid[0], nx / grid[1]), order=3, grid_mode=True, mode="grid-wrap")
 
-    pad_px = math.ceil(_radius_px(p.min_feature_mm)) + 2  # deep enough for the frame to survive the black opening
+    pad_px = math.ceil(radius_px(p.min_feature_mm)) + 2  # deep enough for the frame to survive the black opening
     white = _white_mask(field, preset, pad_px, p)
     x = x0 + (np.arange(nx + 2 * pad_px) - pad_px + 0.5) * RASTER_MM
     y = y0 + (np.arange(ny + 2 * pad_px) - pad_px + 0.5) * RASTER_MM
 
     inner = inner_box(p.width_mm, p.height_mm, p.frame_mm)
-    regions = [region.intersection(inner) for region in _regions(white, x, y)]
+    clipped = [region.intersection(inner) for region in regions(white, x, y)]
     radius = fillet_radius(0.0, p.min_gap_mm)
-    cut = open_holes(regions, inset_mm=0.0, radius_mm=radius, min_feature_mm=p.min_feature_mm)
+    cut = open_holes(clipped, inset_mm=0.0, radius_mm=radius, min_feature_mm=p.min_feature_mm)
     holes = _separate(cut, radius, p.min_feature_mm)
 
     meta: dict[str, object] = {
@@ -307,7 +290,7 @@ def generate(params: ReactionParams) -> Pattern:
         "kill": preset.kill,
         "feature_mm": p.feature_mm,
         "cell_mm": round((x1 - x0) / grid[1], 4),
-        "steps": p.steps,
+        "steps": steps,
         "holes": len(holes),
         "seed": p.seed,
     }

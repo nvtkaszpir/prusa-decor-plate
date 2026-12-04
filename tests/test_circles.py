@@ -6,7 +6,7 @@ import pytest
 import shapely
 from shapely.geometry import Polygon as ShapelyPolygon
 
-from decor_plate.circles import LEVEL_RATIO, CirclesParams, generate
+from decor_plate.circles import LEVEL_RATIO, ROSETTE_DOT_RATIO, CirclesParams, generate
 from decor_plate.geometry import inner_box
 from decor_plate.render import rasterize
 from decor_plate.spec import Pattern
@@ -14,7 +14,7 @@ from decor_plate.validate import validate
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
-STYLES = ("packing", "apollonian")
+STYLES = ("packing", "apollonian", "poisson", "bubbles", "concentric")
 
 VARIANTS = [
     CirclesParams(),
@@ -22,6 +22,8 @@ VARIANTS = [
     CirclesParams(**SMALL, style="apollonian", max_mm=12.0, min_mm=3.0, line_mm=2.5, seed=3),
     CirclesParams(**SMALL, max_mm=8.0, min_mm=1.6, line_mm=1.5, seed=7),
     CirclesParams(**SMALL, max_mm=100.0),
+    *(CirclesParams(**SMALL, style=style) for style in ("poisson", "bubbles", "concentric")),
+    CirclesParams(style="concentric"),
 ]
 
 
@@ -82,6 +84,45 @@ def test_apollonian_cells_hold_descartes_gaskets(params: CirclesParams) -> None:
     assert math.isclose(d.max(), cell / 2 - params.line_mm, abs_tol=TOL)
 
 
+def centres(params: CirclesParams) -> np.ndarray:
+    return shapely.get_coordinates(shapely.centroid(hole_geoms(params)))
+
+
+@pytest.mark.parametrize("params", [CirclesParams(style="poisson"), CirclesParams(**SMALL, style="poisson", seed=2)])
+def test_poisson_dots_are_equal_and_spaced_by_half_a_dot(params: CirclesParams) -> None:
+    dot = cached(params).meta["dot_mm"]
+    assert math.isclose(dot, math.sqrt(params.min_mm * params.max_mm), abs_tol=TOL)
+    assert np.allclose(diameters(params), dot, atol=TOL)
+    holes = hole_geoms(params)
+    left, right = shapely.STRtree(holes).query(holes, predicate="dwithin", distance=dot / 2 - TOL)
+    assert np.array_equal(left, right)
+
+
+def test_bubbles_follow_a_power_law_with_many_small_and_few_large() -> None:
+    params = CirclesParams(style="bubbles")
+    d = diameters(params)
+    assert math.isclose(d.max(), params.max_mm, abs_tol=TOL)
+    assert math.isclose(d.min(), params.min_mm, abs_tol=TOL)
+    mid = math.sqrt(params.min_mm * params.max_mm)
+    assert np.sum(d < mid) > 5 * np.sum(d >= mid)
+    # The size sequence adds up to half the area; sizes that no longer fit are skipped.
+    inner = inner_box(params.width_mm, params.height_mm, params.frame_mm)
+    assert 0.3 * inner.area < shapely.area(hole_geoms(params)).sum() < 0.55 * inner.area
+
+
+@pytest.mark.parametrize("params", [CirclesParams(style="concentric"), CirclesParams(**SMALL, style="concentric")])
+def test_concentric_rosettes_ring_a_centre_dot_with_six_equal_dots(params: CirclesParams) -> None:
+    d = diameters(params)
+    filler = np.abs(d - params.min_mm) < TOL
+    assert filler.any()
+    assert (d[~filler] >= ROSETTE_DOT_RATIO * params.min_mm - TOL).all()
+    xy, dots = centres(params)[~filler], d[~filler]
+    dist = np.hypot(*(xy[:, None, :] - xy[None, :, :]).transpose(2, 0, 1))
+    same = np.abs(dots[:, None] - dots[None, :]) < TOL
+    ringed = np.sum(same & (np.abs(dist - (dots[:, None] + params.line_mm)) < TOL), axis=1)
+    assert np.sum(ringed >= 6) == cached(params).meta["rosettes"] > 0
+
+
 @pytest.mark.parametrize("style", STYLES)
 def test_seed_is_deterministic_and_changes_the_layout(style: str) -> None:
     params = CirclesParams(**SMALL, style=style)
@@ -110,9 +151,10 @@ def test_pattern_validates(style: str) -> None:
         ({"max_mm": 1.8}, "max_mm >= 2"),
         ({"width_mm": 10.0}, "inner area"),
         ({"width_mm": 11.5}, "min_mm <= 1.5"),
+        ({"style": "concentric", "max_mm": 10.0}, "max_mm >= 15.2"),
     ],
 )
-def test_infeasible_params_raise(override: dict[str, float], message: str) -> None:
+def test_infeasible_params_raise(override: dict[str, float | str], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         generate(CirclesParams(**{**SMALL, **override}))
 

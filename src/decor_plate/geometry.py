@@ -37,6 +37,9 @@ NOTCH_AREA_MM2 = 0.1
 CLOSING_QUAD_SEGS = 16
 """Segments per quarter circle for the notch-detecting closing."""
 
+MATERIAL_CORNER_MM = 0.25
+"""Radius that rounds sharp convex material corners (hole concave corners); far below any min feature."""
+
 
 def rect(x0: float, y0: float, x1: float, y1: float) -> Polygon:
     return ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
@@ -111,9 +114,12 @@ def open_holes(
     """Turn candidate white regions into rule-abiding holes.
 
     Each shape is shrunk by ``inset_mm`` and then opened with a disk of ``radius_mm`` (erode, dilate),
-    which rounds its corners and drops parts narrower than ``2 * radius_mm``. When the opening splits a
-    shape into several pieces, they are trimmed to stay >= ``min_feature_mm`` apart. Interior rings are
-    dropped (filled as cut) so no material island can remain inside a hole.
+    which rounds its corners and drops parts narrower than ``2 * radius_mm``. It is then closed with a
+    disk of ``MATERIAL_CORNER_MM`` (dilate, erode), which rounds the hole's concave corners, i.e. the
+    sharp convex corners of the surrounding material, so rasterized material tips never hang on by a
+    diagonal-only pixel. When the opening splits a shape into several pieces, they are trimmed to stay
+    >= ``min_feature_mm`` apart. Interior rings are dropped (filled as cut) so no material island can
+    remain inside a hole.
     """
     holes: list[Polygon] = []
     for shape in shapes:
@@ -121,7 +127,9 @@ def open_holes(
         pieces = _parts(opened)
         if len(pieces) > 1:
             pieces = _separate(pieces, radius_mm=radius_mm, min_feature_mm=min_feature_mm)
-        holes.extend(coords(p) for p in pieces)
+        for piece in pieces:
+            closed = piece.buffer(MATERIAL_CORNER_MM, quad_segs=QUAD_SEGS).buffer(-MATERIAL_CORNER_MM, quad_segs=QUAD_SEGS)
+            holes.extend(coords(p) for p in _parts(closed))
     return holes
 
 

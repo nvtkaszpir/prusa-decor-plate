@@ -3,7 +3,9 @@ import pytest
 import shapely
 from shapely.geometry import Polygon as ShapelyPolygon
 
+from decor_plate.render import rasterize
 from decor_plate.spec import FRAME_MM, SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
+from decor_plate.validate import validate
 from decor_plate.voronoi import VoronoiParams, generate
 
 TOL = 1e-3
@@ -14,7 +16,11 @@ VARIANTS = [
     VoronoiParams(**SMALL, relax=0, seed=3),
     VoronoiParams(**SMALL, cell_mm=7.0, line_mm=1.5, corner_mm=0.0),
     VoronoiParams(**SMALL, cell_mm=15.0, line_mm=3.0, corner_mm=3.0, relax=4),
+    VoronoiParams(**SMALL, style="graded"),
+    VoronoiParams(**SMALL, style="delaunay", relax=0, seed=2),
+    VoronoiParams(**SMALL, style="crackle", cell_mm=8.0, seed=4),
 ]
+NEW_STYLES = ["graded", "delaunay", "crackle"]
 
 
 def hole_geoms(pattern: Pattern) -> np.ndarray:
@@ -94,8 +100,59 @@ def test_infeasible_params_raise(override: dict[str, float], message: str) -> No
 def test_default_sheet_smoke() -> None:
     pattern = generate(VoronoiParams())
     assert (pattern.width_mm, pattern.height_mm, pattern.name) == (SHEET_WIDTH_MM, SHEET_HEIGHT_MM, "voronoi")
-    assert pattern.meta == {"cells": len(pattern.holes), "cell_mm": 10.0, "line_mm": 2.0, "corner_mm": 1.5, "relax": 2, "seed": 0}
+    assert pattern.meta == {
+        "style": "classic",
+        "cells": len(pattern.holes),
+        "cell_mm": 10.0,
+        "line_mm": 2.0,
+        "corner_mm": 1.5,
+        "relax": 2,
+        "seed": 0,
+    }
     assert len(pattern.holes) > 0.9 * round((SHEET_WIDTH_MM - 2 * FRAME_MM) / 10) * round((SHEET_HEIGHT_MM - 2 * FRAME_MM) / 10)
     holes = hole_geoms(pattern)
     left, right = shapely.STRtree(holes).query(holes, predicate="dwithin", distance=2.0 - TOL)
     assert np.array_equal(left, right)
+
+
+@pytest.mark.parametrize("style", NEW_STYLES)
+def test_style_passes_contest_validation(style: str) -> None:
+    pattern = generate(VoronoiParams(style=style, **SMALL))
+    assert pattern.meta["style"] == style
+    report = validate(rasterize(pattern, 200), 200, **SMALL)
+    assert report.ok, str(report)
+
+
+def test_graded_cells_grow_from_centre_to_corners() -> None:
+    pattern = generate(VoronoiParams(style="graded"))
+    holes = hole_geoms(pattern)
+    centres = shapely.get_coordinates(shapely.centroid(holes))
+    reach = np.hypot(centres[:, 0] - SHEET_WIDTH_MM / 2, centres[:, 1] - SHEET_HEIGHT_MM / 2)
+    areas = shapely.area(holes)
+    assert areas[reach > 100].mean() > 3 * areas[reach < 40].mean()
+    assert np.corrcoef(reach, areas)[0, 1] > 0.7
+
+
+def test_delaunay_holes_are_triangles_tiling_up_to_the_frame() -> None:
+    params = VoronoiParams(style="delaunay")
+    pattern = generate(params)
+
+    def straight_sides(hole: tuple[tuple[float, float], ...]) -> int:
+        ring = np.array(hole)
+        return int((np.hypot(*(np.roll(ring, -1, axis=0) - ring).T) > 0.5).sum())
+
+    assert max(straight_sides(h) for h in pattern.holes) == 3
+    f, half = FRAME_MM, params.line_mm / 2
+    x0, y0, x1, y1 = shapely.union_all(hole_geoms(pattern)).bounds
+    assert np.allclose([x0, y0, SHEET_WIDTH_MM - x1, SHEET_HEIGHT_MM - y1], f + half, atol=0.01)
+
+
+def test_crackle_plates_are_split_by_double_width_major_cracks() -> None:
+    params = VoronoiParams(style="crackle")
+    holes = hole_geoms(generate(params))
+    plates = shapely.get_parts(shapely.union_all(shapely.buffer(holes, params.line_mm / 2 + TOL)))
+    assert 10 < len(plates) < len(holes) / 5
+    hole_idx, plate_idx = shapely.STRtree(plates).query(shapely.point_on_surface(holes), predicate="intersects")
+    assert np.array_equal(hole_idx, np.arange(len(holes)))
+    left, right = shapely.STRtree(holes).query(holes, predicate="dwithin", distance=2 * params.line_mm - TOL)
+    assert np.array_equal(plate_idx[left], plate_idx[right])

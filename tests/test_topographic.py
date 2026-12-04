@@ -1,11 +1,13 @@
 import numpy as np
 import pytest
 import shapely
+from scipy import ndimage
 from shapely.geometry import Polygon as ShapelyPolygon
 
+from decor_plate.geometry import inner_bounds
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
-from decor_plate.topographic import TopographicParams, generate
+from decor_plate.topographic import GRID_MM, TopographicParams, _terrain, generate
 from decor_plate.validate import validate
 
 TOL = 1e-3
@@ -15,11 +17,23 @@ VARIANTS = [
     TopographicParams(**SMALL, dash_mm=15.0),
     TopographicParams(**SMALL, spacing_mm=4.0, band_mm=2.0, dash_mm=10.0, scale_mm=40.0, seed=3),
     TopographicParams(**SMALL, spacing_mm=3.5, band_mm=1.6, dash_mm=8.0, bridge_mm=1.5, scale_mm=30.0, seed=7),
+    TopographicParams(**SMALL, dash_mm=15.0, terrain="ridges"),
+    TopographicParams(**SMALL, dash_mm=15.0, terrain="islands"),
+    TopographicParams(**SMALL, dash_mm=15.0, terrain="crater"),
 ]
+# Contours cross the sharp crests of ridged terrain at acute V bends, where the band is locally wider.
+SMOOTH_VARIANTS = [p for p in VARIANTS if p.terrain != "ridges"]
 
 
 def hole_geoms(pattern: Pattern) -> np.ndarray:
     return np.array([ShapelyPolygon(h) for h in pattern.holes])
+
+
+def terrain(params: TopographicParams) -> np.ndarray:
+    x0, y0, x1, y1 = inner_bounds(params.width_mm, params.height_mm, params.frame_mm)
+    x = np.linspace(x0, x1, round((x1 - x0) / GRID_MM) + 1)
+    y = np.linspace(y0, y1, round((y1 - y0) / GRID_MM) + 1)
+    return _terrain(params, x, y, np.random.default_rng(params.seed))
 
 
 @pytest.mark.parametrize("params", VARIANTS)
@@ -39,7 +53,7 @@ def test_holes_are_separated_by_min_feature(params: TopographicParams) -> None:
     assert np.array_equal(left, right)
 
 
-@pytest.mark.parametrize("params", VARIANTS)
+@pytest.mark.parametrize("params", SMOOTH_VARIANTS)
 def test_holes_are_dashes_at_least_min_gap_wide_and_at_most_band_wide(params: TopographicParams) -> None:
     radius = params.min_gap_mm / 2 - TOL
     period = params.dash_mm + params.bridge_mm
@@ -98,3 +112,42 @@ def test_default_sheet_passes_validation() -> None:
     assert (pattern.width_mm, pattern.height_mm) == (SHEET_WIDTH_MM, SHEET_HEIGHT_MM)
     report = validate(rasterize(pattern, 200), 200)
     assert report.ok, str(report)
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        TopographicParams(**SMALL, terrain="ridges"),
+        TopographicParams(**SMALL, terrain="islands"),
+        TopographicParams(**SMALL, terrain="crater"),
+    ],
+)
+def test_terrain_passes_validation(params: TopographicParams) -> None:
+    pattern = generate(params)
+    assert pattern.meta["terrain"] == params.terrain
+    report = validate(rasterize(pattern, 200), 200, **SMALL)
+    assert report.ok, str(report)
+
+
+def test_ridges_run_along_one_strike() -> None:
+    # Stretched ridges make the slope directions (mod 180 degrees) agree; isotropic hills would not.
+    gy, gx = np.gradient(terrain(TopographicParams(**SMALL, terrain="ridges")))
+    weight = np.hypot(gx, gy)
+    alignment = abs((weight * np.exp(2j * np.arctan2(gy, gx))).sum()) / weight.sum()
+    assert alignment > 0.5
+
+
+def test_islands_rise_from_a_flat_sea() -> None:
+    z = terrain(TopographicParams(**SMALL, terrain="islands", scale_mm=25.0, seed=1))
+    assert (z == 0).mean() > 0.4
+    _, islands = ndimage.label(z > 0)
+    assert islands >= 2
+
+
+def test_crater_rim_encloses_a_caldera() -> None:
+    z = terrain(TopographicParams(**SMALL, terrain="crater"))
+    low, count = ndimage.label(z < 0.7)
+    border = np.unique(np.concatenate([low[0], low[-1], low[:, 0], low[:, -1]]))
+    enclosed = np.setdiff1d(np.arange(1, count + 1), border)
+    assert enclosed.size
+    assert max(np.sum(low == i) for i in enclosed) * GRID_MM**2 > 100.0

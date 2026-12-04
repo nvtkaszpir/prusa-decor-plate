@@ -8,18 +8,30 @@ from shapely.geometry import Polygon as ShapelyPolygon
 from decor_plate.geometry import inner_bounds, inner_box
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM
-from decor_plate.sunburst import OFFSET, SunburstParams, generate
+from decor_plate.sunburst import (
+    OFFSET,
+    PINWHEEL_PITCH,
+    STAR_SHORT,
+    SunburstParams,
+    fork_radius,
+    generate,
+    tiers,
+    wedge_open,
+)
 from decor_plate.validate import validate
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0, "rays": 24, "hub_mm": 6.0}
 ORIGINS = ("center", "corners", "offset")
+STYLES = ("starburst", "pinwheel")
 
 VARIANTS = [
     SunburstParams(),
     *(SunburstParams(**SMALL, origin=origin) for origin in ORIGINS),
     SunburstParams(**SMALL, origin="corners", rings=6),
     SunburstParams(**SMALL, origin="offset", rings=5, spoke_mm=1.5),
+    *(SunburstParams(**SMALL, style=style) for style in STYLES),
+    SunburstParams(**SMALL, style="pinwheel", origin="corners", rings=8),
 ]
 
 
@@ -37,6 +49,61 @@ def spoke_lines(origin: tuple[float, float], rays: int, length: float = 500.0) -
     ox, oy = origin
     angles = 2 * math.pi * np.arange(rays) / rays
     return np.array([shapely.LineString([(ox, oy), (ox + length * math.cos(a), oy + length * math.sin(a))]) for a in angles])
+
+
+def wedge(origin: tuple[float, float], angle: float, pitch: float, length: float = 500.0) -> ShapelyPolygon:
+    ox, oy = origin
+    return shapely.Polygon(
+        [(ox, oy), *((ox + length * math.cos(a), oy + length * math.sin(a)) for a in (angle, angle + pitch))]
+    )
+
+
+def test_starburst_tiers_shrink_the_hub() -> None:
+    params = SunburstParams(style="starburst")
+    assert tiers(params) == [18, 36, 72]
+    holes = hole_geoms(params)
+    # 18 straight rays open inside the 12 mm hub, so white starts right at it (72 rays only open ~40 mm out)
+    assert shapely.distance(shapely.Point(burst_origin(params)), holes).min() < params.hub_mm + 1.0
+    assert shapely.distance(holes[:, None], spoke_lines(burst_origin(params), 18)[None, :]).min() >= params.spoke_mm / 2 - TOL
+
+
+def test_starburst_rays_alternate_long_and_short() -> None:
+    params = SunburstParams(**SMALL, style="starburst")
+    white = shapely.union_all(hole_geoms(params))
+    origin = burst_origin(params)
+    x0, y0, x1, y1 = inner_bounds(params.width_mm, params.height_mm, params.frame_mm)
+    length = max(math.hypot(x - origin[0], y - origin[1]) for x in (x0, x1) for y in (y0, y1)) + params.spoke_mm
+    opens = fork_radius(params.rays, params)
+    short = opens + STAR_SHORT * (length - opens)
+    outside = shapely.box(x0, y0, x1, y1).difference(shapely.Point(origin).buffer(short + 0.05, quad_segs=64))
+    inside = shapely.Point(origin).buffer(short)
+    pitch = 2 * math.pi / params.rays
+    for i in range(params.rays):
+        sector = wedge(origin, i * pitch, pitch)
+        assert white.intersection(sector).intersection(inside).area > 1.0
+        far = white.intersection(sector).intersection(outside).area
+        if i % 2:
+            assert far == pytest.approx(0.0, abs=TOL)
+        elif sector.intersection(outside).area > 10.0:
+            assert far > 1.0
+
+
+def test_pinwheel_rays_follow_log_spirals() -> None:
+    params = SunburstParams(**SMALL, style="pinwheel")
+    base = tiers(params)[0]
+    assert tiers(params) == [6, 12, 24]
+    holes = hole_geoms(params)
+    ox, oy = burst_origin(params)
+    radii = np.geomspace(params.hub_mm, 100.0, 2000)
+    twist = math.tan(PINWHEEL_PITCH) * np.log(radii / params.hub_mm)
+    spirals = np.array(
+        [shapely.LineString(np.column_stack([ox + radii * np.cos(a + twist), oy + radii * np.sin(a + twist)]))
+         for a in 2 * math.pi * np.arange(base) / base]
+    )
+    assert shapely.distance(holes[:, None], spirals[None, :]).min() >= params.spoke_mm / 2 - 0.01
+    # the rays really curve: straight spokes at the same angles cross the white arms
+    assert shapely.intersects(holes[:, None], spoke_lines((ox, oy), base)[None, :]).any()
+    assert shapely.distance(shapely.Point(ox, oy), holes).min() < wedge_open(base, params) + params.spoke_mm
 
 
 @pytest.mark.parametrize("params", VARIANTS)
@@ -123,6 +190,13 @@ def test_pattern_validates(params: SunburstParams) -> None:
     assert report.ok, str(report)
 
 
+@pytest.mark.parametrize("style", STYLES)
+def test_style_validates(style: str) -> None:
+    params = SunburstParams(style=style, width_mm=80.0, height_mm=60.0)
+    report = validate(rasterize(generate(params), 200), 200, width_mm=80.0, height_mm=60.0)
+    assert report.ok, str(report)
+
+
 @pytest.mark.parametrize(
     ("override", "message"),
     [
@@ -131,9 +205,11 @@ def test_pattern_validates(params: SunburstParams) -> None:
         ({"rings": 3}, "rings >= 4"),
         ({"rays": 1}, "rays >= 2"),
         ({"hub_mm": 50.0}, "no white ray"),
+        ({"style": "starburst", "rays": 25}, "even rays >= 4"),
+        ({"style": "pinwheel", "rays": 75}, "more factors of 2"),
     ],
 )
-def test_infeasible_params_raise(override: dict[str, float], message: str) -> None:
+def test_infeasible_params_raise(override: dict[str, object], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         generate(SunburstParams(**{**SMALL, **override}))
 
@@ -143,6 +219,7 @@ def test_default_meta() -> None:
     assert (pattern.width_mm, pattern.height_mm, pattern.name) == (SHEET_WIDTH_MM, SHEET_HEIGHT_MM, "sunburst")
     assert pattern.meta == {
         "origin": "center",
+        "style": "straight",
         "rays": 72,
         "spoke_mm": 2.0,
         "hub_mm": 12.0,

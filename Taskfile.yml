@@ -1,0 +1,74 @@
+version: '3'
+
+vars:
+  JOBS: '{{.JOBS | default numCPU}}'
+  ADDR: '{{.ADDR | default "127.0.0.1:8000"}}'
+
+tasks:
+  images:
+    desc: Render every pattern and variant as PNG into out/docs, skipping unchanged ones (checksums in out/docs/.decor-plate-cache.json)
+    # Task skips the whole step when no source changed; when it runs, `--incremental` re-renders only the
+    # patterns whose own checksum changed.
+    sources:
+      - src/decor_plate/**/*.py
+      - exclude: src/decor_plate/docsite.py  # site generator only; does not affect rendered images
+      - uv.lock
+    generates:
+      - out/docs/*.png
+      - out/docs/.decor-plate-cache.json
+    cmds:
+      - uv run decor-plate all --variants --incremental --jobs {{.JOBS}} --dpi 100 --no-svg --no-preview --out out/docs
+
+  docs:gen:
+    desc: Generate the docs/ sources from the rendered images
+    deps: [images]
+    sources:
+      - out/docs/*.png
+      - exclude: out/docs/gallery*.png
+      - src/decor_plate/docsite.py
+      - src/decor_plate/patterns.py
+      - src/decor_plate/cli.py
+      - licenses.md
+      - constraints-reverse-engineering.md
+      - transfer-2d-paper-print-onto-first-layer-of-3d-print.md
+      - discovery.md
+      - LICENSE
+      - theme/**/*
+    generates:
+      - docs/**/*
+    cmds:
+      - uv run python -m decor_plate.docsite --images out/docs --docs docs
+
+  docs:info:
+    desc: Write the footer's build information (commit and build time) to overrides/partials/build-info.html
+    cmds:
+      - uv run python -m decor_plate.buildinfo overrides/partials/build-info.html
+
+  docs:build:
+    desc: Build the static documentation site into site/
+    # No sources/generates: the footer carries the current commit and build time, and the build itself takes
+    # under a second; the slow steps (images, docs:gen) are still skipped when unchanged.
+    deps: [docs:gen, docs:info]
+    cmds:
+      - uv run --group docs zensical build
+
+  docs:serve:
+    desc: Serve the documentation site locally at http://ADDR/prusa-decor-plate/ (default ADDR 127.0.0.1:8000; override with ADDR=host:port)
+    deps: [docs:gen, docs:info]
+    cmds:
+      - uv run --group docs zensical serve -a {{.ADDR}}
+
+  docs:clean:
+    desc: Remove generated docs sources, site and images
+    cmds:
+      - rm -rf docs site out/docs
+
+  test:
+    desc: Run the test suite
+    cmds:
+      - uv run pytest -q
+
+  lint:
+    desc: Lint with ruff (pyflakes rules)
+    cmds:
+      - uvx ruff check --select F src tests

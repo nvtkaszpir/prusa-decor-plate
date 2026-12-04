@@ -6,7 +6,7 @@ import pytest
 import shapely
 from shapely.geometry import Polygon as ShapelyPolygon
 
-from decor_plate.floret import FloretParams, generate, lattice_step, tile
+from decor_plate.floret import FloretParams, generate, kite_spacing, lattice_step, tile
 from decor_plate.render import rasterize
 from decor_plate.validate import validate
 
@@ -71,7 +71,13 @@ def test_holes_stay_inside_and_are_separated_by_line_width() -> None:
 def test_meta_reports_effective_params() -> None:
     pattern = generate(FloretParams(**SMALL))
     assert pattern.name == "floret"
-    assert pattern.meta == {"size_mm": 24.0, "line_mm": 2.0, "corner_mm": 1.0, "cells": len(pattern.holes)}
+    assert pattern.meta == {
+        "size_mm": 24.0,
+        "line_mm": 2.0,
+        "corner_mm": 1.0,
+        "style": "floret",
+        "cells": len(pattern.holes),
+    }
 
 
 @pytest.mark.parametrize(
@@ -91,3 +97,84 @@ def test_infeasible_params_raise(override: dict[str, float], message: str) -> No
 def test_default_pattern_passes_contest_validation() -> None:
     report = validate(rasterize(generate(FloretParams()), 200), 200)
     assert report.ok, str(report)
+
+
+@pytest.mark.parametrize("style", ["flower", "snub", "kite"])
+def test_style_passes_contest_validation(style: str) -> None:
+    pattern = generate(FloretParams(style=style, width_mm=80.0, height_mm=60.0))
+    report = validate(rasterize(pattern, 200), 200, width_mm=80.0, height_mm=60.0)
+    assert report.ok, str(report)
+
+
+@pytest.mark.parametrize("style", ["flower", "snub", "kite"])
+def test_style_cells_tile_the_inner_rectangle_without_overlap(style: str) -> None:
+    inner = shapely.box(5.0, 5.0, 75.0, 55.0)
+    cells = np.array(tile(FloretParams(**SMALL, style=style)))
+    assert shapely.is_valid(cells).all()
+    assert shapely.union_all(cells).buffer(TOL).covers(inner)
+    assert shapely.area(shapely.intersection(cells, inner)).sum() == pytest.approx(inner.area, rel=1e-9)
+
+
+def test_flower_rosettes_are_six_pentagon_outlines_with_parted_petals() -> None:
+    params = FloretParams(**SMALL, style="flower")
+    centre = shapely.Point(40.0, 30.0)
+    rosette = next(c for c in tile(params) if c.contains(centre))
+    petals = [c for c in tile(FloretParams(**SMALL)) if c.distance(centre) < TOL]
+    assert len(shapely.get_coordinates(rosette)) - 1 == 18
+    assert rosette.symmetric_difference(shapely.union_all(petals)).area == pytest.approx(0.0, abs=1e-6)
+    assert 2 * shapely.hausdorff_distance(rosette, centre) == pytest.approx(params.size_mm)
+    flower = next(h for h in map(ShapelyPolygon, generate(params).holes) if h.contains(centre))
+    # one hole spans all six petals; black spokes cover only the outer half of the inner edges
+    assert all(flower.contains(p.representative_point()) for p in petals)
+    tips = [
+        max(shapely.get_coordinates(a.intersection(b)), key=lambda xy: math.dist(xy, (40.0, 30.0)))
+        for i, a in enumerate(petals)
+        for b in petals[i + 1 :]
+        if a.intersection(b).length > TOL
+    ]
+    assert len(tips) == 6
+    for tip in tips:
+        assert flower.contains(shapely.Point((40.0, 30.0) + 0.25 * (tip - (40.0, 30.0))))
+        spoke = shapely.Point((40.0, 30.0) + 0.75 * (tip - (40.0, 30.0)))
+        assert flower.distance(spoke) >= params.line_mm / 2 - TOL
+
+
+def test_snub_cells_are_regular_triangles_and_hexagons_in_3_3_3_3_6() -> None:
+    params = FloretParams(**SMALL, style="snub")
+    step = lattice_step(params.size_mm)
+    cells = tile(params)
+    sides = Counter(len(shapely.get_coordinates(c)) - 1 for c in cells)
+    assert set(sides) == {3, 6}
+    for cell in cells:
+        ring = shapely.get_coordinates(cell)[:-1]
+        assert np.allclose(np.linalg.norm(np.roll(ring, -1, axis=0) - ring, axis=1), step)
+    hexagon = next(c for c in cells if c.contains(shapely.Point(40.0, 30.0)))
+    assert len(shapely.get_coordinates(hexagon)) - 1 == 6
+    # every vertex near the centre is shared by four triangles and one hexagon
+    vertex_cells: dict[tuple[float, float], list[int]] = {}
+    for cell in cells:
+        for x, y in shapely.get_coordinates(cell)[:-1]:
+            vertex_cells.setdefault((round(x, 6), round(y, 6)), []).append(len(shapely.get_coordinates(cell)) - 1)
+    near = [sorted(v) for xy, v in vertex_cells.items() if math.dist(xy, (40.0, 30.0)) < 3 * step]
+    assert near and all(v == [3, 3, 3, 3, 6] for v in near)
+
+
+def test_kites_form_six_petal_flowers() -> None:
+    params = FloretParams(**SMALL, style="kite")
+    a = kite_spacing(params.size_mm)
+    cells = tile(params)
+    for cell in cells:
+        ring = shapely.get_coordinates(cell)[:-1]
+        assert sorted(np.round(interior_angles(ring)).astype(int).tolist()) == [60, 90, 90, 120]
+        edges = sorted(np.linalg.norm(np.roll(ring, -1, axis=0) - ring, axis=1))
+        assert np.allclose(edges, [a / (2 * math.sqrt(3))] * 2 + [a / 2] * 2)
+    flower = [c for c in cells if c.distance(shapely.Point(40.0, 30.0)) < TOL]
+    assert len(flower) == 6
+    outline = shapely.union_all(flower).buffer(TOL).buffer(-TOL)
+    assert 2 * shapely.hausdorff_distance(outline, shapely.Point(40.0, 30.0)) == pytest.approx(params.size_mm, rel=1e-6)
+
+
+@pytest.mark.parametrize("style", ["flower", "snub", "kite"])
+def test_style_rejects_too_small_size(style: str) -> None:
+    with pytest.raises(ValueError, match=f"style {style}"):
+        generate(FloretParams(**SMALL, style=style, size_mm=12.0))

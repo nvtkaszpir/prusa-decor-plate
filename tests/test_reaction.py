@@ -6,15 +6,16 @@ import shapely
 from scipy import ndimage
 from shapely.geometry import Polygon as ShapelyPolygon
 
+from decor_plate.fieldholes import RASTER_MM
 from decor_plate.geometry import inner_box
-from decor_plate.reaction import RASTER_MM, ReactionParams, _bridge_islands, generate
+from decor_plate.reaction import PRESETS, ReactionParams, _bridge_islands, generate
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
 from decor_plate.validate import validate
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
-STYLES = ("spots", "stripes", "coral")
+STYLES = ("spots", "stripes", "coral", "worms")
 
 VARIANTS = [
     *(ReactionParams(**SMALL, style=style) for style in STYLES),
@@ -79,7 +80,7 @@ def test_spot_diameter_follows_feature_mm(feature_mm: float) -> None:
     assert 0.8 * feature_mm <= np.median(diameters) <= 1.2 * feature_mm
 
 
-@pytest.mark.parametrize("style", ["stripes", "coral"])
+@pytest.mark.parametrize("style", ["stripes", "coral", "worms"])
 def test_band_width_follows_feature_mm(style: str) -> None:
     params = ReactionParams(**SMALL, style=style)
     holes = hole_geoms(params)
@@ -88,14 +89,23 @@ def test_band_width_follows_feature_mm(style: str) -> None:
     assert np.median(roundness(holes)) < 0.8
 
 
+def test_worms_are_many_separate_rods() -> None:
+    worms = full_holes(ReactionParams(**SMALL, style="worms"))
+    assert worms.size >= 10
+    corners = shapely.get_coordinates(shapely.oriented_envelope(worms)).reshape(-1, 5, 2)
+    sides = np.linalg.norm(corners[:, 1:3] - corners[:, 0:2], axis=2)
+    assert np.median(sides.max(axis=1) / sides.min(axis=1)) > 2
+
+
 def test_styles_differ() -> None:
     variants = [ReactionParams(**SMALL, style=style) for style in STYLES]
     assert len({generated(params).holes for params in variants}) == len(STYLES)
-    spots, stripes, coral = (
+    spots, stripes, coral, worms = (
         shapely.area(hole_geoms(p)).sum() / inner_box(p.width_mm, p.height_mm, p.frame_mm).area for p in variants
     )
-    assert spots < 0.3 < min(stripes, coral)
-    assert max(stripes, coral) < 0.6
+    assert spots < 0.3 < min(stripes, coral, worms)
+    assert max(stripes, coral, worms) < 0.6
+    assert len(generated(variants[3]).holes) > len(generated(variants[1]).holes)
 
 
 def test_black_islands_are_bridged_to_the_frame() -> None:
@@ -116,16 +126,23 @@ def test_meta_reports_effective_parameters() -> None:
     meta = pattern.meta
     assert pattern.name == "reaction"
     assert meta["holes"] == len(pattern.holes)
+    preset = PRESETS["spots"]
     assert {k: meta[k] for k in ("style", "feed", "kill", "feature_mm", "steps", "seed")} == {
         "style": "spots",
-        "feed": 0.035,
-        "kill": 0.065,
+        "feed": preset.feed,
+        "kill": preset.kill,
         "feature_mm": 4.0,
-        "steps": 6000,
+        "steps": preset.steps,
         "seed": 0,
     }
     cell = meta["cell_mm"]
-    assert isinstance(cell, float) and 0.5 < cell < 0.7
+    assert isinstance(cell, float) and cell == pytest.approx(4.0 / preset.cells, abs=0.01)
+
+
+def test_explicit_steps_override_the_preset_count() -> None:
+    short = generate(ReactionParams(**SMALL, style="stripes", steps=300))
+    assert short.meta["steps"] == 300
+    assert short.holes != generated(ReactionParams(**SMALL, style="stripes")).holes
 
 
 def test_same_seed_is_deterministic_and_seed_changes_layout() -> None:
@@ -146,7 +163,7 @@ def test_infeasible_params_raise(override: dict[str, float], message: str) -> No
         generate(ReactionParams(**{**SMALL, **override}))
 
 
-@pytest.mark.parametrize("style", ["spots", "stripes"])
+@pytest.mark.parametrize("style", ["spots", "stripes", "worms"])
 def test_small_sheet_style_passes_validation(style: str) -> None:
     pattern = generated(ReactionParams(**SMALL, style=style))
     report = validate(rasterize(pattern, 200), 200, width_mm=SMALL["width_mm"], height_mm=SMALL["height_mm"])

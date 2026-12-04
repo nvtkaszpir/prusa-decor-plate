@@ -1,0 +1,8 @@
+nav:
+  - Home: index.md
+  - Licenses: licenses.md
+  - Constraints: constraints.md
+  - Print test: print-test.md
+  - Discovery: discovery.md
+  - License: license.md
+  - Gallery: gallery

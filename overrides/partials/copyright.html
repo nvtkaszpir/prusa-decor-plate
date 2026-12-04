@@ -1,0 +1,18 @@
+{#-
+  Zensical's default copyright partial (zensical/ui, MIT License) plus the build information line written by
+  `python -m decor_plate.buildinfo overrides/partials/build-info.html` (generated, not committed).
+-#}
+<div class="md-copyright">
+  {% if config.copyright %}
+    <div class="md-copyright__highlight">
+      {{ config.copyright }}
+    </div>
+  {% endif %}
+  {% include "partials/build-info.html" ignore missing %}
+  {% if not config.extra.generator == false %}
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  {% endif %}
+</div>

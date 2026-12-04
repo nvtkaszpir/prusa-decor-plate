@@ -11,7 +11,17 @@ Line ``i`` is the polyline ``y = y_i + D(x, y_i)`` sampled every ``SAMPLE_MM``. 
 * ``ripple``: sine waves whose amplitude follows a radial cosine, ``D = A sin(k dx) (1 + cos(k r)) / 2``,
   so rings of strong and calm waves spread from the centre;
 * ``sine``: ``D = A sin(k (dx + dy / SINE_PHASE_SPAN))``, the phase turning once per
-  ``SINE_PHASE_SPAN`` wavelengths of height, so the crests drift diagonally.
+  ``SINE_PHASE_SPAN`` wavelengths of height, so the crests drift diagonally;
+* ``zigzag``: the hard-edged chevron of op-art line paintings, a triangle wave
+  ``D = A tri(k dx)`` peaking at the centre, stroked with mitred joins so the apexes stay sharp; its
+  slope ``4 A / wavelength`` tilts the bands, so the spacing check below limits the amplitude;
+* ``interference``: two sines of equal wavelength, the second turned by ``INTERFERENCE_ANGLE``,
+  ``D = A / 2 (sin(k dx) + sin(k (dx cos a + dy sin a)))``; where they cancel the lines lie flat and
+  where they agree they swing fully, so moiré beat bands cross the sheet diagonally
+  (https://en.wikipedia.org/wiki/Moir%C3%A9_pattern);
+* ``chirp``: a linear chirp (https://en.wikipedia.org/wiki/Chirp),
+  ``D = A sin(k (dx + dx^2 / (2 L)))`` with ``L = CHIRP_SPAN * wavelength``; the local wavenumber
+  ``k (1 + dx / L)`` grows steadily, so the waves tighten from left to right.
 
 Why the contest rules hold:
 
@@ -21,7 +31,9 @@ Why the contest rules hold:
 * connectivity: every line starts and ends ``frame / 2`` deep inside the side frames, so each stroke is
   attached to the frame; the white regions between strokes are opened with a disk of radius >=
   ``min_gap / 2`` and are simply connected (see ``decor_plate.geometry``), so the material stays one
-  region and every white gap is wide enough.
+  region and every white gap is wide enough. Mitred zigzag strokes are vertical translates of one band
+  (the mitre tip sits on the vertical bisector at the same vertical half-thickness as the segments), so
+  their white gaps are the centre-line distance minus ``line_mm`` as well.
 """
 
 from __future__ import annotations
@@ -53,6 +65,12 @@ BULGE_SIGMA = 1 / 3
 SINE_PHASE_SPAN = 6.0
 """Wavelengths of height over which the sine style's phase turns once."""
 
+INTERFERENCE_ANGLE = math.pi / 3
+"""Angle between the two interfering sine waves; beat bands repeat every ``wavelength / (2 sin(angle / 2))``."""
+
+CHIRP_SPAN = 3.0
+"""Chirp length in wavelengths: the local wavenumber changes by ``k`` over this distance."""
+
 SUGGEST_STEPS = 12
 """Bisection steps when searching the largest amplitude that keeps the lines apart."""
 
@@ -65,7 +83,7 @@ class WavesParams:
     line_mm: float = 2.0  # black line width
     amplitude_mm: float = 6.0  # maximum vertical displacement of a line
     wavelength_mm: float = 80.0  # wave period along x (bulge: lens width, three Gaussian sigmas)
-    style: Literal["bulge", "ripple", "sine"] = "bulge"  # displacement field: lens, radial ripple or drifting sine
+    style: Literal["bulge", "ripple", "sine", "zigzag", "interference", "chirp"] = "bulge"  # lens, radial ripple, drifting sine, chevron, moiré beats or linear chirp
     width_mm: float = SHEET_WIDTH_MM
     height_mm: float = SHEET_HEIGHT_MM
     frame_mm: float = FRAME_MM
@@ -88,7 +106,30 @@ def _sine(dx: np.ndarray, dy: np.ndarray, amplitude: float, wavelength: float) -
     return amplitude * np.sin(k * (dx + dy / SINE_PHASE_SPAN))
 
 
-FIELDS: dict[str, Field] = {"bulge": _bulge, "ripple": _ripple, "sine": _sine}
+def _zigzag(dx: np.ndarray, dy: np.ndarray, amplitude: float, wavelength: float) -> np.ndarray:
+    t = dx / wavelength + 0.5  # crest (largest displacement) at the centre
+    return amplitude * (1 - 4 * np.abs(t - np.floor(t) - 0.5))
+
+
+def _interference(dx: np.ndarray, dy: np.ndarray, amplitude: float, wavelength: float) -> np.ndarray:
+    k = 2 * math.pi / wavelength
+    turned = dx * math.cos(INTERFERENCE_ANGLE) + dy * math.sin(INTERFERENCE_ANGLE)
+    return amplitude / 2 * (np.sin(k * dx) + np.sin(k * turned))
+
+
+def _chirp(dx: np.ndarray, dy: np.ndarray, amplitude: float, wavelength: float) -> np.ndarray:
+    k, span = 2 * math.pi / wavelength, CHIRP_SPAN * wavelength
+    return amplitude * np.sin(k * (dx + dx**2 / (2 * span)))
+
+
+FIELDS: dict[str, Field] = {
+    "bulge": _bulge,
+    "ripple": _ripple,
+    "sine": _sine,
+    "zigzag": _zigzag,
+    "interference": _interference,
+    "chirp": _chirp,
+}
 
 
 def _fit(p: WavesParams) -> tuple[int, float]:
@@ -171,7 +212,8 @@ def generate(params: WavesParams) -> Pattern:
         )
 
     inner = inner_box(p.width_mm, p.height_mm, p.frame_mm)
-    strokes = shapely.union_all(shapely.buffer(lines, p.line_mm / 2, cap_style="flat"))
+    joins = "mitre" if p.style == "zigzag" else "round"
+    strokes = shapely.union_all(shapely.buffer(lines, p.line_mm / 2, cap_style="flat", join_style=joins))
     holes = strokes_to_holes(strokes, inner, radius_mm=fillet_radius(0.0, p.min_gap_mm), min_feature_mm=p.min_feature_mm)
     meta: dict[str, object] = {
         "lines": len(lines),

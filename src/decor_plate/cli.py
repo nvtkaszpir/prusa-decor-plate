@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import os
 import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, get_args, get_origin, get_type_hints
 
+from decor_plate import cache
 from decor_plate.patterns import DESCRIPTIONS, PATTERNS
 from decor_plate.render import rasterize, save_gallery, save_png, save_preview, save_svg
 from decor_plate.spec import Pattern
@@ -83,6 +85,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     g.add_argument("--only", type=_names, default=None, metavar="NAMES", help="comma-separated pattern subset")
     g.add_argument("--jobs", type=int, default=1, metavar="N", help="patterns generated in parallel")
+    g.add_argument(
+        "--incremental",
+        action="store_true",
+        help=f"skip jobs whose sources, options and output settings are unchanged since the last run (checksums in"
+        f" DIR/{cache.CACHE_FILE}); remove outputs of jobs that no longer exist; galleries are only written when"
+        " nothing was skipped",
+    )
     return parser
 
 
@@ -105,21 +114,25 @@ class Job(NamedTuple):
 def variant_jobs(name: str, params_cls: type) -> list[Job]:
     """Every non-default value of every Literal field, one field at a time, stemmed ``<name>-<value>``.
 
-    A value shared by two Literal fields is stemmed ``<name>-<field>-<value>`` instead.
+    A value shared by two Literal fields is stemmed ``<name>-<field>-<value>`` instead. Each bool field
+    adds one job with the flag flipped, stemmed ``<name>-<field>`` (or ``<name>-no-<field>``).
     """
     hints = get_type_hints(params_cls)
-    literals = [
-        (f, get_args(hints[f.name]))
-        for f in dataclasses.fields(params_cls)
-        if f.name not in SHEET_FIELDS and get_origin(hints[f.name]) is Literal
-    ]
+    fields = [f for f in dataclasses.fields(params_cls) if f.name not in SHEET_FIELDS]
+    literals = [(f, get_args(hints[f.name])) for f in fields if get_origin(hints[f.name]) is Literal]
     shared = Counter(v for _, values in literals for v in values)
-    return [
+    jobs = [
         Job(f"{name}-{f.name}-{v}" if shared[v] > 1 else f"{name}-{v}", name, {f.name: v})
         for f, values in literals
         for v in values
         if v != f.default
     ]
+    jobs += [
+        Job(f"{name}-no-{f.name}" if f.default else f"{name}-{f.name}", name, {f.name: not f.default})
+        for f in fields
+        if hints[f.name] is bool
+    ]
+    return jobs
 
 
 def all_jobs(names: tuple[str, ...], *, variants: bool) -> list[Job]:
@@ -151,7 +164,7 @@ def _export(pattern: Pattern, args: argparse.Namespace) -> bool:
     out.mkdir(parents=True, exist_ok=True)
 
     png = out / f"{pattern.name}.png"
-    save_png(rasterize(pattern, args.dpi), png, args.dpi, invert=args.invert)
+    save_png(rasterize(pattern, args.dpi), png, args.dpi, invert=args.invert, title=pattern.name)
     print(f"wrote {png}")
     if not args.no_svg:
         svg = out / f"{pattern.name}.svg"
@@ -190,32 +203,97 @@ def _run_job(job: Job, args: argparse.Namespace) -> tuple[str, str, Pattern | No
     pattern = _generate(job.name, job.options)
     if pattern is None:
         return job.stem or job.name, "ERROR", None
-    if job.stem is not None:
-        pattern = dataclasses.replace(pattern, name=job.stem)
+    pattern = dataclasses.replace(pattern, name=job.stem or job.name)
     ok = _export(pattern, args)
     return pattern.name, "SKIP" if args.no_validate else "PASS" if ok else "FAIL", pattern
 
 
-def _run_all(args: argparse.Namespace) -> int:
-    jobs = all_jobs(args.only or tuple(PATTERNS), variants=args.variants)
-    if args.jobs > 1:
-        with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-            results = list(pool.map(_run_job, jobs, [args] * len(jobs)))
-    else:
-        results = [_run_job(job, args) for job in jobs]
+LOWEST_PRIORITY = 19
+"""Unix nice value ``all`` runs at, so a batch render (and its workers) never hogs the CPU."""
 
-    status = {stem: result for stem, result, _ in results}
-    defaults = [p for job, (_, _, p) in zip(jobs, results) if p is not None and job.stem is None]
-    if defaults:
-        gallery = args.out / "gallery.png"
-        save_gallery(defaults, gallery, columns=6, invert=args.invert)
-        print(f"wrote {gallery}")
-    if args.variants:
-        every = [p for _, _, p in results if p is not None]
-        if every:
-            gallery = args.out / "gallery-variants.png"
-            save_gallery(every, gallery, columns=8, invert=args.invert)
+
+def _lower_priority() -> None:
+    """Drop this process (and the workers it forks) to the lowest CPU priority, where supported."""
+    if hasattr(os, "nice"):
+        os.nice(LOWEST_PRIORITY - os.nice(0))
+
+
+def _outputs(stem: str, args: argparse.Namespace) -> list[Path]:
+    """Files ``_export`` writes for ``stem`` with these output settings."""
+    out: Path = args.out
+    files = [out / f"{stem}.png"]
+    if not args.no_svg:
+        files.append(out / f"{stem}.svg")
+    if not args.no_preview:
+        files.append(out / f"{stem}-preview.png")
+    return files
+
+
+def _job_key(job: Job, args: argparse.Namespace) -> str:
+    settings = {k: getattr(args, k) for k in cache.OUTPUT_SETTINGS}
+    return cache.job_key(PATTERNS[job.name][1].__module__, job.options, settings)
+
+
+def _prune(args: argparse.Namespace, manifest: dict[str, str], stems: set[str]) -> None:
+    """Forget, and delete the outputs of, cached stems that are no longer jobs of a full run."""
+    for stem in sorted(manifest.keys() - stems):
+        for path in (args.out / f"{stem}{suffix}" for suffix in (".png", ".svg", "-preview.png")):
+            if path.is_file():
+                path.unlink()
+                print(f"removed {path}")
+        del manifest[stem]
+
+
+def _run_all(args: argparse.Namespace) -> int:
+    _lower_priority()
+    jobs = all_jobs(args.only or tuple(PATTERNS), variants=args.variants)
+    manifest = cache.load(args.out) if args.incremental else {}
+    keys = {job.stem or job.name: _job_key(job, args) for job in jobs} if args.incremental else {}
+    cached = {
+        stem
+        for stem, key in keys.items()
+        if manifest.get(stem) == key and all(p.is_file() for p in _outputs(stem, args))
+    }
+    todo = [job for job in jobs if (job.stem or job.name) not in cached]
+
+    results: list[tuple[str, str, Pattern | None]] = []
+    pool = ProcessPoolExecutor(max_workers=args.jobs) if args.jobs > 1 and len(todo) > 1 else None
+    run = pool.map if pool else map
+    try:
+        # Results arrive in job order; the manifest is saved after each one so an interrupted run keeps its progress.
+        for stem, result, pattern in run(_run_job, todo, [args] * len(todo)):
+            results.append((stem, result, pattern))
+            if args.incremental:
+                if result in ("PASS", "SKIP"):
+                    manifest[stem] = keys[stem]
+                else:
+                    manifest.pop(stem, None)
+                cache.save(args.out, manifest)
+    finally:
+        if pool:
+            pool.shutdown(cancel_futures=True)
+
+    by_stem = {stem: result for stem, result, _ in results}
+    status = {s: "CACHED" if s in cached else by_stem[s] for s in (job.stem or job.name for job in jobs)}
+    if args.incremental:
+        if args.only is None and args.variants:
+            _prune(args, manifest, set(status))
+        cache.save(args.out, manifest)
+
+    if cached:
+        print(f"skipped {len(cached)} unchanged job(s); galleries not written")
+    else:
+        defaults = [p for job, (_, _, p) in zip(jobs, results) if p is not None and job.stem is None]
+        if defaults:
+            gallery = args.out / "gallery.png"
+            save_gallery(defaults, gallery, columns=6, invert=args.invert)
             print(f"wrote {gallery}")
+        if args.variants:
+            every = [p for _, _, p in results if p is not None]
+            if every:
+                gallery = args.out / "gallery-variants.png"
+                save_gallery(every, gallery, columns=8, invert=args.invert)
+                print(f"wrote {gallery}")
 
     width = max(map(len, status))
     print()

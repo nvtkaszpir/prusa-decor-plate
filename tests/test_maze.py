@@ -1,3 +1,4 @@
+import math
 import random
 
 import numpy as np
@@ -5,12 +6,20 @@ import pytest
 from scipy.sparse import coo_array
 from scipy.sparse.csgraph import connected_components
 
-from decor_plate.maze import MazeParams, _carve, _fit, generate
+from decor_plate.maze import MazeParams, _carve, _fit, _layout, _ring_counts, _spanning_tree, generate
+from decor_plate.render import rasterize
 from decor_plate.spec import MIN_FEATURE_MM, MIN_GAP_MM, Pattern
+from decor_plate.validate import validate
 
 EPS = 1e-9
 
 SMALL = MazeParams(width_mm=60.0, height_mm=50.0, seed=3)
+
+NEW_GRIDS = ["circular", "hex", "triangular"]
+
+
+def small_grid(grid: str, **kwargs: float) -> MazeParams:
+    return MazeParams(grid=grid, width_mm=80.0, height_mm=60.0, **kwargs)
 
 
 def rects(pattern: Pattern) -> np.ndarray:
@@ -128,3 +137,111 @@ def test_openings_join_maze_to_frame() -> None:
     r = rects(generate(params))
     assert np.allclose(r[-2], [f + wx, f, f + wx + cw, f + wy])
     assert np.allclose(r[-1], [f + wx + (nx - 1) * (cw + wx), h - f - wy, f + wx + (nx - 1) * (cw + wx) + cw, h - f])
+
+
+@pytest.mark.parametrize("grid", NEW_GRIDS)
+def test_grid_variant_passes_contest_rules(grid: str) -> None:
+    report = validate(rasterize(generate(small_grid(grid)), 200), 200, width_mm=80.0, height_mm=60.0)
+    assert report.ok, str(report)
+
+
+@pytest.mark.parametrize("grid", NEW_GRIDS)
+def test_grid_walls_form_exactly_two_regions(grid: str) -> None:
+    # A perfect maze's walls form one tree with the outline; the entrance and exit split it in two.
+    # A loop in the passages would enclose an extra wall piece, a missing bridge would merge walls.
+    for seed in range(3):
+        pattern = generate(small_grid(grid, seed=seed))
+        assert len(pattern.holes) == 2
+        assert pattern.meta["grid"] == grid
+
+
+@pytest.mark.parametrize("grid", NEW_GRIDS)
+def test_grid_carving_spans_every_cell(grid: str) -> None:
+    params = small_grid(grid, seed=4)
+    layout = _layout(params)
+    edges = _spanning_tree(0, layout.neighbours().__getitem__, random.Random(params.seed))
+    assert len(edges) == layout.cells - 1
+    assert all((min(a, b), max(a, b)) in layout.walls for a, b in edges)
+    rows, cols = zip(*edges, strict=True)
+    graph = coo_array((np.ones(len(edges)), (rows, cols)), shape=(layout.cells, layout.cells))
+    assert connected_components(graph, directed=False)[0] == 1
+
+
+@pytest.mark.parametrize("grid", NEW_GRIDS)
+def test_grid_maze_is_centred_inside_the_frame(grid: str) -> None:
+    params = small_grid(grid)
+    layout = _layout(params)
+    f, d = params.frame_mm, params.wall_mm / 2
+    x0, y0, x1, y1 = layout.region.bounds
+    # The outer wall (half a wall beyond the outline) stays inside the frame.
+    assert x0 - d >= f - EPS and y0 - d >= f - EPS
+    assert x1 + d <= params.width_mm - f + EPS and y1 + d <= params.height_mm - f + EPS
+    assert (x0 + x1) / 2 == pytest.approx(params.width_mm / 2, abs=1e-6)
+    assert (y0 + y1) / 2 == pytest.approx(params.height_mm / 2, abs=1e-6)
+    entrance, exit_ = layout.openings
+    assert entrance.bounds[1] <= f and exit_.bounds[3] >= params.height_mm - f
+
+
+def test_hex_cells_have_six_neighbours_inside() -> None:
+    layout = _layout(small_grid("hex"))
+    cols, rows = layout.meta["cols"], layout.meta["rows"]
+    assert isinstance(cols, int) and isinstance(rows, int)
+    # Staggered columns: rows - 1 links within each column, 2 * rows - 1 between neighbouring columns.
+    assert len(layout.walls) == cols * (rows - 1) + (cols - 1) * (2 * rows - 1)
+    degrees = [len(n) for n in layout.neighbours()]
+    assert max(degrees) == 6 and min(degrees) >= 2
+
+
+def test_triangles_link_only_opposite_orientations() -> None:
+    layout = _layout(small_grid("triangular"))
+    per_row, rows = layout.meta["per_row"], layout.meta["rows"]
+    assert isinstance(per_row, int) and isinstance(rows, int)
+    up = [(i + j) % 2 == 0 for j in range(rows) for i in range(per_row)]
+    assert all(up[a] != up[b] for a, b in layout.walls)
+    below = sum(up[j * per_row + i] for j in range(rows - 1) for i in range(per_row))
+    assert len(layout.walls) == rows * (per_row - 1) + below
+    assert max(len(n) for n in layout.neighbours()) == 3
+
+
+def test_theta_rings_double_only_while_cells_stay_wide() -> None:
+    pitch = 5.0
+    counts = _ring_counts(22, pitch, pitch)
+    assert counts[0] == 6
+    for k in range(1, len(counts)):
+        inner = pitch + k * pitch
+        assert counts[k] in (counts[k - 1], 2 * counts[k - 1])
+        assert 2 * math.pi * inner / counts[k] >= pitch
+        # Doubling is skipped only when the halved cells would be narrower than the pitch.
+        assert (counts[k] == 2 * counts[k - 1]) == (math.pi * inner / counts[k - 1] >= pitch)
+    assert counts[-1] > 6
+
+
+def test_theta_rings_link_inward_exactly_once() -> None:
+    layout = _layout(small_grid("circular"))
+    neighbours = layout.neighbours()
+    assert len(neighbours[0]) == 6  # the central disc opens to every cell of the first ring
+    rings = layout.meta["rings"]
+    assert isinstance(rings, int)
+    counts = _ring_counts(rings, 5.0, 5.0)
+    first = 1
+    for k, n in enumerate(counts):
+        lower = first - (counts[k - 1] if k else 1)
+        for node in range(first, first + n):
+            inward = [m for m in neighbours[node] if m < first]
+            assert len(inward) == 1 and lower <= inward[0] < first
+        first += n
+    assert first == layout.cells
+
+
+@pytest.mark.parametrize(
+    ("params", "match"),
+    [
+        (small_grid("hex", wall_mm=1.6), r"min_gap.*wall_mm >= 1\.8"),
+        (small_grid("triangular", passage_mm=1.0), r"min_feature.*passage_mm >= 1\.5"),
+        (small_grid("circular", wall_mm=1.0), r"min_gap.*wall_mm >= 1\.5"),
+        (MazeParams(grid="circular", width_mm=25.0, height_mm=25.0), "fewer than two"),
+    ],
+)
+def test_grid_infeasible_params_raise(params: MazeParams, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        generate(params)

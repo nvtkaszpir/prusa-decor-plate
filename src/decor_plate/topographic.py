@@ -3,7 +3,7 @@
 The terrain is a sum of random gaussian hills (and valleys) in a few octaves over the inner
 rectangle, sampled on a fine grid and normalised to [0, 1].  ``terrain`` shapes that noise into
 one of the classic landforms of procedural terrain and topographic maps: rolling ``hills``,
-``ridges`` (Musgrave's ridged noise ``(1 - |noise|)^2``: sharp mountain chains), ``islands``
+``ridges`` (Musgrave's ridged noise ``1 - |noise|`` of stretched hills: parallel mountain chains), ``islands``
 (a few tall peaks rising from a flat sea, an archipelago) and ``crater`` (a volcano whose rim
 drops into a caldera floor), see https://heredragonsabound.blogspot.com/2016/10/mountains.html.
 Contour lines at multiples of ``interval`` become white bands of width ``band``; closed bands
@@ -76,29 +76,35 @@ HILL_PAD_SIGMAS = 3.0
 MIN_SCALE_MM = 2 * 2 ** (OCTAVES - 1) * MIN_SIGMA_MM
 """Smallest ``scale_mm`` whose finest octave still has hills of ``MIN_SIGMA_MM``."""
 
+RIDGE_STRETCH = 3.0
+"""``ridges`` hills are this many times longer along the strike than across it."""
+
+RIDGE_PERSISTENCE = 0.25
+"""Weight ratio between consecutive folded octaves of ``ridges``; keeps the fine crests as subtle detail."""
+
 ISLAND_SEA = 0.2
-"""Sea level of ``islands`` below which the terrain is flat."""
+"""Sea level of ``islands``: the terrain is flat below it."""
 
-ISLAND_NOISE = 0.25
-"""Amplitude of the noise roughening the ``islands`` coastlines, relative to the smallest peak."""
+ISLAND_NOISE = 0.15
+"""Amplitude of the noise roughening the ``islands`` coastlines."""
 
-ISLAND_AREA_SCALES = 1.5
-"""``islands`` puts one peak per square of this many ``scale_mm`` on a side (at least two)."""
+ISLAND_CELL_SCALES = 1.5
+"""``islands`` puts one peak in each cell of a grid about this many ``scale_mm`` on a side (at least two cells)."""
 
-CRATER_RIM = 0.22
+CRATER_RIM = 0.28
 """``crater`` rim radius as a fraction of the shorter inner side."""
 
-CRATER_FLANK = 0.3
-"""``crater`` outer flank sigma as a fraction of the shorter inner side."""
+CRATER_FLANK = 0.6
+"""``crater`` outer flank run from the rim (height 1) down to 0, as a fraction of the shorter inner side."""
 
-CRATER_WALL = 0.09
-"""``crater`` inner wall sigma as a fraction of the shorter inner side."""
+CRATER_WALL = 0.3
+"""``crater`` inner wall run from the rim (height 1) down to 0, as a fraction of the shorter inner side."""
 
-CRATER_FLOOR = 0.45
-"""``crater`` caldera floor height relative to the rim."""
+CRATER_FLOOR = 0.55
+"""``crater`` flat caldera floor height relative to the rim."""
 
-CRATER_NOISE = 0.2
-"""Amplitude of the noise roughening the ``crater`` flanks, relative to the rim."""
+CRATER_NOISE = 0.06
+"""Amplitude of the noise roughening the ``crater`` slopes."""
 
 Terrain = Literal["hills", "ridges", "islands", "crater"]
 
@@ -163,43 +169,77 @@ def _noise(p: TopographicParams, x: np.ndarray, y: np.ndarray, rng: np.random.Ge
     return z
 
 
+def _unit_noise(p: TopographicParams, x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """``_noise`` scaled so its largest magnitude is 1."""
+    noise = _noise(p, x, y, rng)
+    return noise / np.abs(noise).max()
+
+
+def _ridges(p: TopographicParams, x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Musgrave ridged noise over hills stretched ``RIDGE_STRETCH`` times along a random strike direction.
+
+    Each octave is folded to ``1 - |noise|`` so its zero lines become sharp crests: long parallel mountain chains.
+    """
+    angle = rng.uniform(0.0, math.pi)
+    dx, dy = x[None, :] - (x[0] + x[-1]) / 2, y[:, None] - (y[0] + y[-1]) / 2
+    u = dx * math.cos(angle) + dy * math.sin(angle)
+    v = dy * math.cos(angle) - dx * math.sin(angle)
+    half = math.hypot(x[-1] - x[0], y[-1] - y[0]) / 2
+    z = np.zeros((y.size, x.size))
+    for k, sigma in enumerate(_sigmas(p.scale_mm)):
+        sigma_u = RIDGE_STRETCH * sigma
+        reach_u, reach_v = half + HILL_PAD_SIGMAS * sigma_u, half + HILL_PAD_SIGMAS * sigma
+        n = max(1, round(reach_u * reach_v / (sigma_u * sigma)))
+        cu, cv = rng.uniform(-reach_u, reach_u, n), rng.uniform(-reach_v, reach_v, n)
+        amplitude = rng.normal(0.0, 1.0, n)
+        octave = np.zeros_like(z)
+        for a, c_u, c_v in zip(amplitude, cu, cv, strict=True):
+            octave += a * np.exp(-((u - c_u) ** 2) / (2 * sigma_u**2) - (v - c_v) ** 2 / (2 * sigma**2))
+        z += RIDGE_PERSISTENCE**k * (1 - np.abs(octave) / np.abs(octave).max())
+    return z
+
+
 def _peaks(p: TopographicParams, x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """A few gaussian peaks of height in [0.5, 1] centred well inside the inner rectangle."""
+    """Upper envelope of equally steep cones of height in [0.6, 1], one jittered inside each cell of a coarse grid.
+
+    Equal steepness keeps the contour spacing even on every island instead of crowding on the steepest one;
+    the grid (at least two cells, along the longer side) spreads the islands over the whole sheet.
+    """
     w, h = x[-1] - x[0], y[-1] - y[0]
-    n = max(2, round(w * h / (ISLAND_AREA_SCALES * p.scale_mm) ** 2))
-    cx = rng.uniform(x[0] + 0.15 * w, x[-1] - 0.15 * w, n)
-    cy = rng.uniform(y[0] + 0.15 * h, y[-1] - 0.15 * h, n)
-    sigma = p.scale_mm / 3 * rng.uniform(0.6, 1.2, n)
-    height = rng.uniform(0.5, 1.0, n)
-    d2 = (x[None, None, :] - cx[:, None, None]) ** 2 + (y[None, :, None] - cy[:, None, None]) ** 2
-    return (height[:, None, None] * np.exp(-d2 / (2 * sigma[:, None, None] ** 2))).max(axis=0)
+    cell = ISLAND_CELL_SCALES * p.scale_mm
+    cols = max(2 if w >= h else 1, round(w / cell))
+    rows = max(2 if h > w else 1, round(h / cell))
+    col, row = np.meshgrid(np.arange(cols), np.arange(rows))
+    cx = x[0] + (col.ravel() + rng.uniform(0.2, 0.8, cols * rows)) * w / cols
+    cy = y[0] + (row.ravel() + rng.uniform(0.2, 0.8, cols * rows)) * h / rows
+    height = rng.uniform(0.6, 1.0, cols * rows)
+    d = np.hypot(x[None, None, :] - cx[:, None, None], y[None, :, None] - cy[:, None, None])
+    return (height[:, None, None] - d / p.scale_mm).max(axis=0)
 
 
 def _caldera(x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """Radial volcano: a gentle outer flank up to a rim of height 1 and a steeper wall down to the floor."""
+    """Radial volcano: a straight outer flank up to a rim of height 1 and a steeper wall down to a flat floor."""
     w, h = x[-1] - x[0], y[-1] - y[0]
     side = min(w, h)
     cx = rng.uniform(x[0] + 0.4 * w, x[-1] - 0.4 * w)
     cy = rng.uniform(y[0] + 0.4 * h, y[-1] - 0.4 * h)
     r = np.hypot(x[None, :] - cx, y[:, None] - cy) - CRATER_RIM * side
-    flank = np.exp(-(r**2) / (2 * (CRATER_FLANK * side) ** 2))
-    wall = CRATER_FLOOR + (1 - CRATER_FLOOR) * np.exp(-(r**2) / (2 * (CRATER_WALL * side) ** 2))
+    flank = np.maximum(1 - r / (CRATER_FLANK * side), 0.0)
+    wall = np.maximum(1 + r / (CRATER_WALL * side), CRATER_FLOOR)
     return np.where(r > 0, flank, wall)
 
 
 def _terrain(p: TopographicParams, x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     """(len(y), len(x)) terrain of the requested landform, scaled to [0, 1]."""
-    noise = _noise(p, x, y, rng)
-    n = noise / np.abs(noise).max()
     match p.terrain:
         case "hills":
-            z = noise
+            z = _noise(p, x, y, rng)
         case "ridges":
-            z = (1 - np.abs(n)) ** 2
+            z = _ridges(p, x, y, rng)
         case "islands":
-            z = np.maximum(_peaks(p, x, y, rng) + ISLAND_NOISE * n - ISLAND_SEA, 0.0)
+            z = np.maximum(_peaks(p, x, y, rng) + ISLAND_NOISE * _unit_noise(p, x, y, rng), ISLAND_SEA)
         case "crater":
-            z = _caldera(x, y, rng) + CRATER_NOISE * n
+            z = _caldera(x, y, rng) + CRATER_NOISE * _unit_noise(p, x, y, rng)
     return (z - z.min()) / (z.max() - z.min())
 
 

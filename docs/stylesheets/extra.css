@@ -1,0 +1,129 @@
+/*
+ * Colour theme for the decor-plate documentation site: muted greys and blues.
+ *
+ * Colours from the Nord palette (https://www.nordtheme.com, MIT License, Copyright (c) 2016-present
+ * Sven Greb): "Polar Night" greys, "Snow Storm" whites and "Frost" blues. Only the colour values are
+ * used; this stylesheet is written for Zensical's CSS variables.
+ */
+
+/* Light */
+[data-md-color-scheme="default"] {
+  --nd-bg: #f6f7f9;
+  --nd-surface: #eceff4;
+  --nd-border: #d8dee9;
+  --nd-muted: #8a93a3;
+  --nd-subtext: #4c566a;
+  --nd-text: #2e3440;
+  --nd-link: #5e81ac;
+  --nd-accent: #81a1c1;
+  --nd-heading: #3b4252;
+  --nd-header-bg: #3b4252;
+  --nd-header-fg: #eceff4;
+  --nd-active: #2e3440;
+  --nd-footer-bg: #2e3440;
+}
+
+/* Dark */
+[data-md-color-scheme="slate"] {
+  --nd-bg: #2e3440;
+  --nd-surface: #3b4252;
+  --nd-border: #434c5e;
+  --nd-muted: #7b8496;
+  --nd-subtext: #d8dee9;
+  --nd-text: #e5e9f0;
+  --nd-link: #88c0d0;
+  --nd-accent: #81a1c1;
+  --nd-heading: #eceff4;
+  --nd-header-bg: #242933;
+  --nd-header-fg: #eceff4;
+  --nd-active: #eceff4;
+  --nd-footer-bg: #242933;
+}
+
+[data-md-color-scheme="default"],
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: var(--nd-bg);
+  --md-default-fg-color: var(--nd-text);
+  --md-default-fg-color--light: var(--nd-subtext);
+  --md-default-fg-color--lighter: var(--nd-muted);
+  --md-default-fg-color--lightest: var(--nd-border);
+
+  --md-primary-fg-color: var(--nd-link);
+  --md-primary-fg-color--light: var(--nd-accent);
+  --md-primary-fg-color--dark: var(--nd-link);
+  --md-primary-bg-color: var(--nd-header-fg);
+  --md-primary-bg-color--light: var(--nd-header-fg);
+
+  --md-accent-fg-color: var(--nd-accent);
+  --md-accent-fg-color--transparent: color-mix(in srgb, var(--nd-accent) 12%, transparent);
+  --md-accent-bg-color: var(--nd-header-fg);
+
+  --md-typeset-color: var(--nd-text);
+  --md-typeset-a-color: var(--nd-link);
+  --md-code-bg-color: var(--nd-surface);
+  --md-code-fg-color: var(--nd-text);
+
+  --md-footer-bg-color: var(--nd-footer-bg);
+  --md-footer-bg-color--dark: var(--nd-footer-bg);
+  --md-footer-fg-color: #e5e9f0;
+  --md-footer-fg-color--light: #d8dee9;
+  --md-footer-fg-color--lighter: #8a93a3;
+}
+
+/* Header: a calm slate bar. */
+.md-header {
+  background-color: var(--nd-header-bg);
+  color: var(--nd-header-fg);
+}
+
+.md-header .md-header__button,
+.md-header .md-header__title,
+.md-header .md-source {
+  color: var(--nd-header-fg);
+}
+
+.md-typeset h1,
+.md-typeset h2 {
+  color: var(--nd-heading);
+}
+
+/* Selected navigation entry: darkest text (lightest in dark mode), not a pale link colour. */
+.md-nav__link--active,
+.md-nav__item .md-nav__link--active,
+.md-nav--primary .md-nav__item .md-nav__link--active,
+.md-nav__item--active > .md-nav__link,
+.md-nav__link[aria-current] {
+  color: var(--nd-active);
+  font-weight: 600;
+}
+
+/* Gallery cards: light grey panel, framed stencil previews, blue outline on hover. */
+.md-typeset .grid.cards > ul > li {
+  background: var(--nd-surface);
+  border: 1px solid var(--nd-border);
+  border-radius: 0.5rem;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.md-typeset .grid.cards > ul > li:hover {
+  border-color: var(--nd-accent);
+  box-shadow: 0 0.3rem 0.9rem color-mix(in srgb, var(--nd-link) 18%, transparent);
+}
+
+.md-typeset .grid.cards img {
+  border-radius: 0.3rem;
+  box-shadow: 0 0 0 2px var(--nd-border);
+}
+
+.md-typeset code {
+  border-radius: 0.3rem;
+}
+
+/* Footer line with the commit and time the site was built from. */
+.md-copyright__build {
+  margin: 0.2rem 0;
+}
+
+.md-copyright__build a {
+  color: var(--nd-link);
+}

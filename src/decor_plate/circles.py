@@ -1,4 +1,8 @@
-"""Circles: white disjoint circular holes, either a random packing or a tiling of Apollonian gaskets.
+"""Circles: white disjoint circular holes, packed, scattered, nested or tiled as Apollonian gaskets.
+
+Sources: Poisson-disk dart throwing (Bridson 2007, https://www.cs.ubc.ca/~rbridson/docs/bridson-siggraph07-poissondisk.pdf),
+Shier's statistical geometry (https://paulbourke.net/papers/shier2013/paper.pdf) and equal circles
+in a circle (https://www.packomania.com/cci/cci.html).
 
 Styles:
 
@@ -12,12 +16,23 @@ Styles:
   and the two circles tangent to both; the gaps between cells, along the border lines and in the
   corners are grown the same way (a line is a circle of curvature 0). All circles of this one
   packing shrink by ``line / 2``. Strips the square cells leave over are filled like ``packing``.
+* ``poisson``: equal dots of diameter ``sqrt(min * max)`` thrown at random candidates until none is
+  left with ``max(line, dot / 2)`` of black to every dot (maximal Poisson-disk sampling).
+* ``bubbles``: Shier's power law, radius ``i``-th = ``max / 2 * (1 + i / N) ** (-BUBBLE_EXPONENT / 2)``
+  down to ``min / 2`` with ``N`` chosen for ``BUBBLE_FILL`` of the area; each size goes to a random
+  candidate whose clearance still holds it (sizes that no longer fit are skipped).
+* ``concentric``: big circles (diameter ``max / 2`` to ``max``) packed like ``packing`` are not cut;
+  each holds a rosette of equal dots (>= ``ROSETTE_DOT_RATIO * min``) on concentric rings (a centre
+  dot, then rings ``d + line`` apart with as many dots as chords of ``d + line`` allow). The space
+  around them, after a halo of one more ``line``, is packed with ``min`` dots.
 
 Why the contest rules hold:
 
-* feature width: the true circles are >= ``line`` apart (packing: clearance; apollonian: circles
-  with disjoint interiors, each shrunk by ``line / 2``); each hole is a polygon inscribed in its
-  circle, so every black bridge is at least as wide;
+* feature width: the true circles are >= ``line`` apart (packing, poisson, bubbles: clearance;
+  apollonian: circles with disjoint interiors, each shrunk by ``line / 2``; concentric: dots of a
+  rosette are a radial or chord pitch of ``d + line`` apart and stay inside their big circle, which
+  keeps ``line`` to every other circle); each hole is a polygon inscribed in its circle, so every
+  black bridge is at least as wide;
 * gap width: every diameter is >= ``min`` >= ``min_gap / cos(pi / 64)``, the narrowest width of the
   inscribed 64-gon;
 * connectivity: holes are disjoint convex polygons inside the solid inner rectangle, so the
@@ -62,6 +77,15 @@ SCAN_CHUNK = 4096
 CORNER_RATIO = 3 - 2 * math.sqrt(2)
 """Radius ratio of successive circles tangent to both sides of a right-angled corner."""
 
+BUBBLE_EXPONENT = 1.3
+"""Shier's power-law exponent ``c`` of the bubble areas (``area_i ~ (1 + i / N) ** -c``)."""
+
+BUBBLE_FILL = 0.5
+"""Fraction of the inner area the bubble size sequence adds up to."""
+
+ROSETTE_DOT_RATIO = 2.0
+"""Smallest rosette dot of the ``concentric`` style relative to ``min``, setting it apart from the ``min`` filler."""
+
 Circle = tuple[float, float, float]
 """``(x, y, radius)`` of a hole circle."""
 
@@ -74,7 +98,7 @@ Quad = tuple[Disc, Disc, Disc, Disc]
 
 @dataclass(frozen=True)
 class CirclesParams:
-    style: Literal["packing", "apollonian"] = "packing"  # random circle packing / Apollonian gasket tiles
+    style: Literal["packing", "apollonian", "poisson", "bubbles", "concentric"] = "packing"  # packing / gaskets / equal dots / power law / dot rosettes
     max_mm: float = 30.0  # largest circle diameter
     min_mm: float = 2.0  # smallest circle diameter (>= min_gap)
     line_mm: float = 1.6  # min black between circles
@@ -104,6 +128,17 @@ def _validate(p: CirclesParams, inner_w: float, inner_h: float) -> None:
             f"inner area {inner_w:g} x {inner_h:g} mm cannot hold a min_mm {p.min_mm:g} circle;"
             f" use min_mm <= {min(inner_w, inner_h):g}"
         )
+    rosette = 2 * _rosette_min_radius(ROSETTE_DOT_RATIO * p.min_mm, p.line_mm)
+    if p.style == "concentric" and min(p.max_mm, inner_w, inner_h) < rosette:
+        raise ValueError(
+            f"concentric rosettes need circles of {rosette:g} mm ({ROSETTE_DOT_RATIO:g} * min_mm dots, one ringed by six);"
+            f" use max_mm >= {rosette:g} on an inner area at least that wide"
+        )
+
+
+def _rosette_min_radius(min_d: float, line: float) -> float:
+    """Radius of the smallest rosette: a ``min_d`` centre dot ringed by six more."""
+    return 1.5 * min_d + line
 
 
 class _Clearance:
@@ -160,6 +195,33 @@ class _Clearance:
             cap = level
         return placed
 
+    def scatter(self, radii: list[float], rng: np.random.Generator) -> list[Circle]:
+        """Each of the non-increasing ``radii`` at a random candidate that still holds it; sizes that no longer fit are skipped."""
+        flat, xs, ys = self.clear.reshape(-1), self.xs.reshape(-1), self.ys.reshape(-1)
+        placed: list[Circle] = []
+        order, pos, full = np.empty(0, dtype=np.intp), 0, math.inf
+        for r in radii:
+            if r >= full:
+                continue
+            while True:
+                if pos >= order.size:
+                    order, pos = rng.permutation(np.flatnonzero(flat >= r)), 0
+                    if order.size == 0:
+                        full = r
+                        break
+                chunk = order[pos : pos + SCAN_CHUNK]
+                hits = np.flatnonzero(flat[chunk] >= r)
+                if hits.size == 0:
+                    pos += chunk.size
+                    continue
+                idx = chunk[hits[0]]
+                circle = (float(xs[idx]), float(ys[idx]), r)
+                placed.append(circle)
+                self.carve(circle, r)
+                pos += int(hits[0]) + 1
+                break
+        return placed
+
 
 def _levels(r_min: float, r_max: float) -> list[float]:
     """Radius levels shrinking by ``LEVEL_RATIO`` from ``r_max``, ending exactly at ``r_min``."""
@@ -169,6 +231,33 @@ def _levels(r_min: float, r_max: float) -> list[float]:
         levels.append(r)
         r *= LEVEL_RATIO
     return [*levels, r_min]
+
+
+def _bubble_radii(r_min: float, r_max: float, area: float) -> list[float]:
+    """Shier's power-law radii from ``r_max`` down to ``r_min`` adding up to ``BUBBLE_FILL`` of ``area``."""
+    if r_max == r_min:
+        return [r_min] * max(math.floor(BUBBLE_FILL * area / (math.pi * r_min**2)), 1)
+    c = BUBBLE_EXPONENT
+    span = (r_max / r_min) ** (2 / c)  # 1 + i / N where the radius reaches r_min
+    # sum_i pi r_max^2 (1 + i / N)^-c ~ pi r_max^2 N (1 - span^(1 - c)) / (c - 1)
+    n = max(BUBBLE_FILL * area * (c - 1) / (math.pi * r_max**2 * (1 - span ** (1 - c))), 1.0)
+    radii = r_max * (1 + np.arange(math.floor(n * (span - 1)) + 1) / n) ** (-c / 2)
+    return np.maximum(radii, r_min).tolist()
+
+
+def _rosette(x: float, y: float, big_r: float, min_d: float, line: float, rng: np.random.Generator) -> list[Circle]:
+    """Equal dots on concentric rings filling the circle ``(x, y, big_r)``: a random ring count, dots as large as it allows."""
+    rings_max = math.floor((big_r - min_d / 2) / (min_d + line) + 1e-9)
+    rings = int(rng.integers(1, rings_max + 1))
+    d = (big_r - rings * line) / (rings + 0.5)  # rings * (d + line) + d / 2 == big_r
+    pitch = d + line
+    dots: list[Circle] = [(x, y, d / 2)]
+    for k in range(1, rings + 1):
+        rho = k * pitch
+        n = math.floor(math.pi / math.asin(pitch / (2 * rho)) + 1e-9)  # chord 2 rho sin(pi / n) >= pitch
+        angles = rng.uniform(0, 2 * math.pi) + 2 * math.pi * np.arange(n) / n
+        dots += [(x + rho * math.cos(a), y + rho * math.sin(a), d / 2) for a in angles.tolist()]
+    return dots
 
 
 def _disc(centre: complex, radius: float) -> Disc:
@@ -291,8 +380,27 @@ def generate(params: CirclesParams) -> Pattern:
                 field.carve(circle, cap)
             circles += field.fill(r_min, cap, rng)
             meta["cell_mm"] = round(2 * big_r, 4)
+        case "poisson":
+            dot = math.sqrt(p.min_mm * max_d)
+            field = _Clearance(bounds, max(p.line_mm, dot / 2), dot / 2, rng)
+            circles = field.fill(dot / 2, dot / 2, rng)
+            meta["dot_mm"] = round(dot, 4)
+        case "bubbles":
+            field = _Clearance(bounds, p.line_mm, max_d / 2, rng)
+            circles = field.scatter(_bubble_radii(r_min, max_d / 2, inner_w * inner_h), rng)
+            meta["exponent"] = BUBBLE_EXPONENT
+        case "concentric":
+            dot_min = ROSETTE_DOT_RATIO * p.min_mm
+            big_min = max(max_d / 4, _rosette_min_radius(dot_min, p.line_mm))
+            field = _Clearance(bounds, p.line_mm, max_d / 2, rng)
+            bigs = field.fill(big_min, max_d / 2, rng)
+            circles = [dot for x, y, r in bigs for dot in _rosette(x, y, r, dot_min, p.line_mm, rng)]
+            for x, y, r in bigs:
+                field.carve((x, y, r + p.line_mm), big_min)
+            circles += field.fill(r_min, r_min, rng)
+            meta["rosettes"] = len(bigs)
         case _:
-            raise ValueError(f"unknown style {p.style!r}; use packing or apollonian")
+            raise ValueError(f"unknown style {p.style!r}; use packing, apollonian, poisson, bubbles or concentric")
 
     xyr = np.array(circles).reshape(-1, 3)
     polygons = shapely.buffer(shapely.points(xyr[:, :2]), xyr[:, 2], quad_segs=CIRCLE_SEGS)

@@ -1,0 +1,76 @@
+# Documentation site for decor-plate, built with Zensical (https://zensical.org/docs/).
+#
+# docs/ is generated; recreate it before building:
+#   uv run decor-plate all --variants --jobs 8 --dpi 100 --no-svg --no-preview --out out/docs
+#   uv run python -m decor_plate.docsite --images out/docs --docs docs
+#   uv run --group docs zensical build   # or: zensical serve (http://localhost:8000)
+
+[project]
+site_name = "Decor Sheet patterns"
+site_description = "Black-and-white stencil patterns for the Prusa Decor Sheet contest, with variants and licence notes"
+site_author = "Michał Sochoń"
+copyright = "Code &copy; 2026 Michał Sochoń, MIT License"
+docs_dir = "docs"
+site_dir = "site"
+site_url = "https://nvtkaszpir.github.io/prusa-decor-plate/"
+repo_url = "https://github.com/nvtkaszpir/prusa-decor-plate"
+repo_name = "nvtkaszpir/prusa-decor-plate"
+# Nord greys and blues (MIT); copied into docs/ by decor_plate.docsite from theme/.
+extra_css = ["stylesheets/extra.css"]
+
+# The navigation is written by decor_plate.docsite as docs/.nav.yml (top-level pages) and
+# docs/gallery/.nav.yml (families in alphabetical order); awesome-nav reads both.
+[project.plugins.awesome-nav]
+
+[project.theme]
+language = "en"
+# Template overrides: the footer adds the commit and time the site was built from (see decor_plate.buildinfo).
+custom_dir = "overrides"
+icon.logo = "material/printer-3d-nozzle"
+favicon = "assets/printer-3d-nozzle.svg"
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.path",
+  "navigation.instant",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.betterem = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+pymdownx.tasklist.custom_checkbox = true

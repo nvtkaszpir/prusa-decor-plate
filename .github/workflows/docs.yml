@@ -1,0 +1,75 @@
+name: Docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "out/docs/**"
+      - "licenses.md"
+      - "constraints-reverse-engineering.md"
+      - "transfer-2d-paper-print-onto-first-layer-of-3d-print.md"
+      - "discovery.md"
+      - "theme/**"
+      - "overrides/**"
+      - "LICENSE"
+      - "README.md"
+      - "zensical.toml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/docs.yml"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --group docs
+
+      # Images are not rendered here (a full render takes far too long for CI); they are committed in
+      # out/docs, produced locally with `task images`. docsite fails listing any stem without an image.
+
+      - name: Generate docs sources from the committed images
+        run: uv run python -m decor_plate.docsite --images out/docs --docs docs
+
+      - name: Write build information for the footer
+        env:
+          # On pull requests github.sha is a temporary merge commit; link the PR's head commit instead.
+          DOCS_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: uv run python -m decor_plate.buildinfo overrides/partials/build-info.html
+
+      - name: Build site
+        run: uv run --group docs zensical build
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

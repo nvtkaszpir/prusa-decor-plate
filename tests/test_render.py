@@ -6,10 +6,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import shapely
 from PIL import Image
 
-from decor_plate.render import _rasterize_window, rasterize, save_png, save_preview, save_svg
+from decor_plate import AUTHOR, REPO_URL
+from decor_plate.render import _rasterize_window, rasterize, save_gallery, save_png, save_preview, save_svg
 from decor_plate.spec import Pattern, Polygon
+from decor_plate.validate import validate
 
 SVG_NS = "{http://www.w3.org/2000/svg}"
 
@@ -21,6 +24,13 @@ def rect(x0: float, y0: float, x1: float, y1: float) -> Polygon:
 def octagon(cx: float, cy: float, r: float) -> Polygon:
     angles = np.radians(22.5 + 45.0 * np.arange(8))
     return tuple((float(cx + r * np.cos(a)), float(cy + r * np.sin(a))) for a in angles)
+
+
+def rotated_rect(cx: float, cy: float, w: float, h: float, deg: float) -> Polygon:
+    a = np.radians(deg)
+    c, s = np.cos(a), np.sin(a)
+    corners = ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2))
+    return tuple((float(cx + x * c - y * s), float(cy + x * s + y * c)) for x, y in corners)
 
 
 def framed_pattern() -> Pattern:
@@ -73,6 +83,59 @@ def test_generic_polygon_area_is_close() -> None:
     assert mask.sum() == pytest.approx(200 * 100, rel=0.03)
     assert mask[0, 0] and mask[0, 195] and mask[195, 0]
     assert not mask[199, 199]
+
+
+def test_rotated_square_area_is_unbiased() -> None:
+    # Pixel-centre sampling has no outline growth; Pillow's polygon fill came out +0.33% here,
+    # which a 0.5% tolerance would not catch.
+    mask = rasterize(Pattern(20.0, 20.0, (rotated_rect(10, 10, 10, 10, 30),), "rot"), 254)
+    assert mask.sum() == pytest.approx(100 * 100, rel=0.001)
+
+
+def test_generic_rectangle_matches_rect_fast_path() -> None:
+    # Half-pixel-aligned edges (x.x5 mm at 10 px/mm) are the tie case of the centre rule.
+    fast = rect(2.05, 3.05, 12.35, 9.95)
+    generic = ((2.05, 3.05), (7.0, 3.05), (12.35, 3.05), (12.35, 9.95), (2.05, 9.95))
+    a = rasterize(Pattern(20.0, 20.0, (fast,), "fast"), 254)
+    b = rasterize(Pattern(20.0, 20.0, (generic,), "generic"), 254)
+    np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        ((30.5, 20.5), (20.5, 30.5), (10.5, 20.5), (20.5, 10.5)),  # every vertex on a pixel centre
+        ((14.5, 12.5), (26.5, 12.5), (32.5, 20.5), (26.5, 28.5), (14.5, 28.5), (8.5, 20.5)),  # edges on rows
+    ],
+)
+def test_vertices_and_edges_on_pixel_centres_fill_exactly(shape: Polygon) -> None:
+    # 1 px/mm: x.5 mm is exactly a pixel centre. Centres strictly inside must be filled, centres
+    # outside must not; centres on the boundary may go either way (tie rule).
+    centre = np.mgrid[0:40, 0:40] + 0.5
+    inside = shapely.contains_xy(shapely.Polygon(shape), centre[1], centre[0])
+    touching = shapely.intersects_xy(shapely.Polygon(shape), centre[1], centre[0])
+    material = rasterize(Pattern(40.0, 40.0, (shape,), "on-centres"), 25.4)
+    holed = rasterize(Pattern(40.0, 40.0, (rect(0, 0, 40, 40),), "on-centres", holes=(shape,)), 25.4)
+    for filled in (material, ~holed):
+        assert not (inside & ~filled).any()
+        assert not (filled & ~touching).any()
+
+
+@pytest.mark.parametrize("shift_mm", [0.0, 0.0125, 0.0275])
+def test_slanted_min_width_band_between_holes_passes_validation(shift_mm: float) -> None:
+    # A 1.5 mm material band at 30 deg between two straight-edged holes used to lose ~1 px
+    # because Pillow grew every hole by its outline, failing min_feature at 600 dpi.
+    w = h = 60.0
+    f = 5.0
+    frame = (rect(0, 0, w, f), rect(0, h - f, w, h), rect(0, f, f, h - f), rect(w - f, f, w, h - f))
+    inner = rect(f, f, w - f, h - f)
+    a = np.radians(30.0)
+    normal = np.array([-np.sin(a), np.cos(a)]) * (1.5 / 2 + 3.0)  # band half-width + hole half-width
+    cx = cy = w / 2 + shift_mm
+    holes = tuple(rotated_rect(cx + dx, cy + dy, 24, 6, 30) for dx, dy in (-normal, normal))
+    pattern = Pattern(w, h, (*frame, inner), "band", holes=holes)
+    report = validate(rasterize(pattern, 600), 600, width_mm=w, height_mm=h)
+    assert {c.name: c.ok for c in report.checks}["min_feature"], report
 
 
 def test_rect_hole_is_cleared_pixel_exactly() -> None:
@@ -190,3 +253,59 @@ def test_save_preview_has_requested_width(tmp_path: Path, invert: bool) -> None:
         assert img.format == "PNG"
         assert img.width == 640
         assert img.height > 640 // 2
+
+
+def test_save_png_carries_author_metadata_and_identical_pixels(tmp_path: Path) -> None:
+    mask = rasterize(framed_pattern(), 100)
+    tagged, plain = tmp_path / "tagged.png", tmp_path / "plain.png"
+    save_png(mask, tagged, 100, title="test-bars")
+    Image.fromarray(~mask).save(plain, format="PNG")
+
+    with Image.open(tagged) as img:
+        info = dict(img.text)  # type: ignore[attr-defined]
+        pixels = np.asarray(img)
+    assert info["Author"] == AUTHOR
+    assert info["Source"] == REPO_URL
+    assert info["Copyright"] == f"© 2026 {AUTHOR}"
+    assert "MIT" not in info["Copyright"]
+    assert info["Software"].startswith("decor-plate")
+    assert info["Title"] == "test-bars"
+    with Image.open(plain) as img:
+        np.testing.assert_array_equal(pixels, np.asarray(img))
+
+    untitled = tmp_path / "untitled.png"
+    save_png(mask, untitled, 100)
+    with Image.open(untitled) as img:
+        assert img.text["Author"] == AUTHOR  # type: ignore[attr-defined]
+        assert "Title" not in img.text  # type: ignore[attr-defined]
+
+
+def test_save_svg_has_dublin_core_metadata_and_unchanged_path(tmp_path: Path) -> None:
+    out = tmp_path / "meta.svg"
+    save_svg(Pattern(20.0, 10.0, (rect(1, 2, 3, 4),), "a < b & c"), out)
+
+    root = ET.parse(out).getroot()
+    assert root.find(f"{SVG_NS}title").text == "a < b & c"  # type: ignore[union-attr]
+    desc = root.find(f"{SVG_NS}desc").text or ""  # type: ignore[union-attr]
+    assert AUTHOR in desc and REPO_URL in desc and "MIT" not in desc
+    dc = "{http://purl.org/dc/elements/1.1/}"
+    work = root.find(f"{SVG_NS}metadata/{{http://www.w3.org/1999/02/22-rdf-syntax-ns#}}RDF")
+    assert work is not None
+    assert work.findtext(f".//{dc}creator") == AUTHOR
+    assert work.findtext(f".//{dc}source") == REPO_URL
+    assert work.findtext(f".//{dc}rights") == f"© 2026 {AUTHOR}"
+    assert work.findtext(f".//{dc}title") == "a < b & c"
+    (path,) = root.findall(f"{SVG_NS}path")
+    assert path.get("d") == "M 1 2 L 3 2 L 3 4 L 1 4 Z"
+
+
+def test_preview_and_gallery_carry_author_metadata(tmp_path: Path) -> None:
+    preview, gallery = tmp_path / "preview.png", tmp_path / "gallery.png"
+    save_preview(framed_pattern(), preview, width_px=640)
+    save_gallery([framed_pattern(), framed_pattern()], gallery, columns=2, thumb_px=100)
+    for out in (preview, gallery):
+        with Image.open(out) as img:
+            assert img.text["Author"] == AUTHOR  # type: ignore[attr-defined]
+            assert img.text["Source"] == REPO_URL  # type: ignore[attr-defined]
+    with Image.open(preview) as img:
+        assert img.text["Title"] == "test-bars"  # type: ignore[attr-defined]

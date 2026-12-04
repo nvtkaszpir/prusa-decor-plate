@@ -1,4 +1,7 @@
 import argparse
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Literal, get_args, get_type_hints
 
@@ -89,6 +92,32 @@ def test_shared_literal_value_uses_field_in_stem() -> None:
     ]
 
 
+def test_bool_fields_flip_once() -> None:
+    from dataclasses import dataclass
+
+    @dataclass(frozen=True)
+    class Fake:
+        on: bool = True
+        off: bool = False
+        width_mm: float = 254.0
+
+    assert variant_jobs("fake", Fake) == [
+        Job("fake-no-on", "fake", {"on": False}),
+        Job("fake-off", "fake", {"off": True}),
+    ]
+
+
+@pytest.mark.skipif(not hasattr(os, "nice"), reason="no os.nice on this platform")
+def test_all_runs_at_lowest_priority(tmp_path: Path) -> None:
+    code = (
+        "import os; from decor_plate.cli import main; "
+        f"main(['all', '--only', 'maze', '--no-validate', '--no-svg', '--no-preview', '--dpi', '10', '--out', {str(tmp_path)!r}]); "
+        "print('nice', os.nice(0))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert out.splitlines()[-1] == "nice 19"
+
+
 def test_only_filters_in_registry_order() -> None:
     names = list(PATTERNS)[:3]
     args = build_parser().parse_args(["all", "--only", f"{names[2]},{names[0]}"])
@@ -113,3 +142,59 @@ def test_parallel_summary_matches_serial(tmp_path: Path, capsys: pytest.CaptureF
     serial = summary("1")
     assert serial[1].startswith("carbon") and serial[2].startswith("maze")
     assert summary("2") == serial
+
+
+def _incremental(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *extra: str) -> str:
+    monkeypatch.setattr("decor_plate.cli._lower_priority", lambda: None)
+    argv = ["all", "--only", "maze", "--incremental", "--no-validate", "--no-svg", "--no-preview", "--out", str(tmp_path)]
+    assert main([*argv, "--dpi", "10", *extra]) == 0
+    return capsys.readouterr().out.splitlines()[-1]
+
+
+def test_incremental_skips_unchanged_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _incremental(tmp_path, monkeypatch, capsys).split() == ["maze", "SKIP"]
+    png = tmp_path / "maze.png"
+    mtime = png.stat().st_mtime_ns
+    assert _incremental(tmp_path, monkeypatch, capsys).split() == ["maze", "CACHED"]
+    assert png.stat().st_mtime_ns == mtime
+    # A changed option, or a missing output file, renders the job again.
+    assert _incremental(tmp_path, monkeypatch, capsys, "--invert").split() == ["maze", "SKIP"]
+    png.unlink()
+    assert _incremental(tmp_path, monkeypatch, capsys, "--invert").split() == ["maze", "SKIP"]
+    assert png.is_file()
+
+
+def test_prune_removes_outputs_of_vanished_jobs(tmp_path: Path) -> None:
+    from decor_plate.cli import _prune
+
+    for name in ("keep.png", "gone.png", "gone.svg", "gone-preview.png", "other.png"):
+        (tmp_path / name).write_bytes(b"")
+    manifest = {"keep": "a", "gone": "b"}
+    _prune(argparse.Namespace(out=tmp_path), manifest, {"keep"})
+    assert manifest == {"keep": "a"}
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["keep.png", "other.png"]
+
+
+def test_cache_key_covers_imported_modules_and_options() -> None:
+    from decor_plate import cache
+
+    files = {p.name for p in cache.closure("decor_plate.maze")}
+    assert {"maze.py", "geometry.py", "spec.py"} <= files and "patterns.py" not in files
+    settings = {"dpi": 100.0}
+    key = cache.job_key("decor_plate.maze", {}, settings)
+    assert key == cache.job_key("decor_plate.maze", {}, settings)
+    assert key != cache.job_key("decor_plate.maze", {"grid": "hex"}, settings)
+    assert key != cache.job_key("decor_plate.maze", {}, {"dpi": 200.0})
+    assert key != cache.job_key("decor_plate.voronoi", {}, settings)
+
+
+def test_cache_closures_are_per_family() -> None:
+    from decor_plate import cache
+
+    maze = {p.name for p in cache.closure("decor_plate.maze")}
+    assert "voronoi.py" not in maze  # editing another family leaves this key alone
+    assert "fieldholes.py" in {p.name for p in cache.closure("decor_plate.quasicrystal")}  # shared helpers count
+    shared = {p.name for m in cache.RENDER_MODULES for p in cache.closure(m)}
+    assert {"render.py", "validate.py", "spec.py"} <= shared and "cli.py" not in shared

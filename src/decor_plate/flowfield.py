@@ -1,12 +1,17 @@
-"""Flow field: evenly spaced streamlines of a smooth random direction field as white bands on black.
+"""Flow field: evenly spaced streamlines of a smooth direction field as white bands on black.
 
-The direction field is a gaussian-filtered random field mapped to an angle.  Streamlines are
-traced with the Jobard-Lefer algorithm: starting from a seed, a line is integrated in both
-directions (midpoint RK2, ``STEP_MM`` per step) until it leaves the inner rectangle, comes within
-the test distance of another line, or comes back near its own earlier points (beyond a short
-window along the line).  New seeds are placed beside every accepted line at a little more than the
-spacing; a shuffled grid of seeds fills regions the flow never reaches.  Each streamline becomes a
-round-capped white band of width ``band``.
+The direction field (``field``) is one of the classic flow-field choices (Tyler Hobbs, "Flow
+Fields", https://www.tylerxhobbs.com/words/flow-fields; dipole lines as in
+https://en.wikipedia.org/wiki/Magnetic_dipole): ``noise`` maps a gaussian-filtered random field
+to an angle; ``vortex`` sums a few seeded swirls (point vortices with a soft core); ``dipole`` is
+the field of a north and a south pole (bar magnet); ``waves`` is a sinusoidal angle giving
+parallel wavy streams.  Streamlines are traced with the Jobard-Lefer algorithm: starting from a
+seed, a line is integrated in both directions (midpoint RK2, ``STEP_MM`` per step) until it leaves
+the inner rectangle, comes within the test distance of another line, comes back near its own
+earlier points (beyond a short window along the line), or turns back on itself within one step
+(it ran into a pole or a saddle).  New seeds are placed beside every accepted line at a little
+more than the spacing; a shuffled grid of seeds fills regions the flow never reaches.  Each
+streamline becomes a round-capped white band of width ``band``.
 
 Why the contest rules hold:
 
@@ -27,6 +32,7 @@ import math
 from collections import deque
 from dataclasses import dataclass
 from itertools import count
+from typing import Literal
 
 import numpy as np
 from scipy.ndimage import gaussian_filter
@@ -70,6 +76,18 @@ TWIST_RAD = 2.0
 MIN_SCALE_FACTOR = 8.0
 """``scale_mm`` must be at least this many spacings, so streamlines bend gently between neighbours."""
 
+VORTEX_AREA = 1.5
+"""Inner area per vortex centre in units of ``scale_mm`` squared (at least two centres)."""
+
+VORTEX_CORE = 0.25
+"""Soft core radius of a vortex as a fraction of ``scale_mm``."""
+
+DIPOLE_SPAN = 0.5
+"""Pole distance is at most this fraction of the shorter inner side."""
+
+WAVE_SWING_RAD = 0.8
+"""Amplitude of the angle oscillation of ``waves``."""
+
 SEED_FACTOR = 1.3
 """New seeds sit this many test distances beside an accepted line."""
 
@@ -81,13 +99,15 @@ SELF_WINDOW = 1.5
 
 Cell = tuple[int, int]
 Point = tuple[float, float]
+Field = Literal["noise", "vortex", "dipole", "waves"]
 
 
 @dataclass(frozen=True)
 class FlowfieldParams:
+    field: Field = "noise"  # noise | vortex (swirls) | dipole (bar magnet) | waves (parallel)
     band_mm: float = 1.8  # white streamline width
     spacing_mm: float = 4.0  # min distance between streamline centrelines (>= band + min_feature)
-    scale_mm: float = 80.0  # noise feature size of the field
+    scale_mm: float = 80.0  # field feature size: noise blob, vortex spread, pole distance, wavelength
     min_length_mm: float = 12.0  # drop shorter streamlines
     seed: int = 0
     width_mm: float = SHEET_WIDTH_MM
@@ -121,18 +141,65 @@ def _validate(p: FlowfieldParams) -> None:
         )
 
 
+def _noise_angle(p: FlowfieldParams, x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    sigma = FIELD_SIGMA * p.scale_mm / FIELD_GRID_MM
+    pad = math.ceil(FIELD_PAD_SIGMAS * sigma)
+    ny, nx = x.shape
+    noise = gaussian_filter(rng.standard_normal((ny + 2 * pad, nx + 2 * pad)), sigma)[pad:-pad, pad:-pad]
+    return TWIST_RAD * noise / noise.std() + rng.uniform(0.0, 2 * math.pi)
+
+
+def _vortex_angle(p: FlowfieldParams, x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Sum of soft point vortices ``s * perp(d) / (|d|^2 + core^2)`` at seeded centres inside the grid."""
+    x0, y0, x1, y1 = x.min(), y.min(), x.max(), y.max()
+    n = max(2, round((x1 - x0) * (y1 - y0) / (VORTEX_AREA * p.scale_mm**2)))
+    cx, cy = rng.uniform(x0, x1, n), rng.uniform(y0, y1, n)
+    strength = np.resize([1.0, -1.0], n) * rng.uniform(0.6, 1.4, n)  # alternating spins: swirls stay local
+    core2 = (VORTEX_CORE * p.scale_mm) ** 2
+    u, v = np.zeros_like(x), np.zeros_like(x)
+    for a, b, s in zip(cx, cy, strength, strict=True):
+        dx, dy = x - a, y - b
+        w = s / (dx**2 + dy**2 + core2)
+        u -= w * dy
+        v += w * dx
+    return np.arctan2(v, u)
+
+
+def _dipole_angle(p: FlowfieldParams, x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Field of a north and a south pole (``d / |d|^3`` each) on a seeded axis through the centre."""
+    span = min(p.scale_mm, DIPOLE_SPAN * min(x.max() - x.min(), y.max() - y.min()))
+    tilt = rng.uniform(0.0, math.pi)
+    ox, oy = span / 2 * math.cos(tilt), span / 2 * math.sin(tilt)
+    mx, my = (x.min() + x.max()) / 2, (y.min() + y.max()) / 2
+    u, v = np.zeros_like(x), np.zeros_like(x)
+    for q, a, b in ((1.0, mx + ox, my + oy), (-1.0, mx - ox, my - oy)):
+        dx, dy = x - a, y - b
+        w = q / np.maximum(np.hypot(dx, dy), FIELD_GRID_MM / 4) ** 3
+        u += w * dx
+        v += w * dy
+    return np.arctan2(v, u)
+
+
+def _waves_angle(p: FlowfieldParams, x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Angle swinging sinusoidally along a seeded heading: every streamline is the same wavy curve."""
+    heading = rng.uniform(0.0, math.pi)
+    along = x * math.cos(heading) + y * math.sin(heading)
+    return heading + WAVE_SWING_RAD * np.sin(2 * math.pi * along / p.scale_mm + rng.uniform(0.0, 2 * math.pi))
+
+
+ANGLES = {"noise": _noise_angle, "vortex": _vortex_angle, "dipole": _dipole_angle, "waves": _waves_angle}
+
+
 class _Field:
     """Unit direction vectors on a grid with bilinear interpolation (plain lists: fast scalar lookups)."""
 
     def __init__(self, p: FlowfieldParams, bounds: tuple[float, float, float, float], rng: np.random.Generator):
         x0, y0, x1, y1 = bounds
-        sigma = FIELD_SIGMA * p.scale_mm / FIELD_GRID_MM
-        pad = math.ceil(FIELD_PAD_SIGMAS * sigma)
         nx = math.ceil((x1 - x0) / FIELD_GRID_MM) + 3
         ny = math.ceil((y1 - y0) / FIELD_GRID_MM) + 3
-        noise = gaussian_filter(rng.standard_normal((ny + 2 * pad, nx + 2 * pad)), sigma)[pad:-pad, pad:-pad]
-        angle = TWIST_RAD * noise / noise.std() + rng.uniform(0.0, 2 * math.pi)
         self.x0, self.y0 = x0 - FIELD_GRID_MM, y0 - FIELD_GRID_MM
+        x, y = np.meshgrid(self.x0 + FIELD_GRID_MM * np.arange(nx), self.y0 + FIELD_GRID_MM * np.arange(ny))
+        angle = ANGLES[p.field](p, x, y, rng)
         self.u: list[list[float]] = np.cos(angle).tolist()
         self.v: list[list[float]] = np.sin(angle).tolist()
 
@@ -182,15 +249,17 @@ class _Tracer:
         x, y = seed
         points: list[Point] = []
         h = sign * STEP_MM
+        px, py = self.field.direction(x, y)
         for k in count(1):  # ends: every new point keeps the test distance from all but recent points
             dx, dy = self.field.direction(x, y)
             mx, my = self.field.direction(x + h / 2 * dx, y + h / 2 * dy)
             nx, ny = x + h * mx, y + h * my
-            if not self._inside(nx, ny) or self._blocked(nx, ny, own, sign * k):
+            turned_back = mx * px + my * py < 0  # stepped past a pole or saddle: the field points back
+            if turned_back or not self._inside(nx, ny) or self._blocked(nx, ny, own, sign * k):
                 break
             own.setdefault(self._cell(nx, ny), []).append((nx, ny, sign * k))
             points.append((nx, ny))
-            x, y = nx, ny
+            x, y, px, py = nx, ny, mx, my
         return points
 
     def trace(self, seed: Point) -> list[Point] | None:
@@ -255,6 +324,7 @@ def generate(params: FlowfieldParams) -> Pattern:
 
     meta: dict[str, object] = {
         "bands": len(holes),
+        "field": p.field,
         "band_mm": p.band_mm,
         "spacing_mm": p.spacing_mm,
         "scale_mm": p.scale_mm,

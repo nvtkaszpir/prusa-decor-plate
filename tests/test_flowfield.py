@@ -3,7 +3,7 @@ import pytest
 import shapely
 from shapely.geometry import Polygon as ShapelyPolygon
 
-from decor_plate.flowfield import STEP_MM, FlowfieldParams, _streamlines, generate
+from decor_plate.flowfield import STEP_MM, WAVE_SWING_RAD, FlowfieldParams, _dipole_angle, _streamlines, generate
 from decor_plate.render import rasterize
 from decor_plate.spec import SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
 from decor_plate.validate import validate
@@ -11,11 +11,19 @@ from decor_plate.validate import validate
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
 
+NEW_FIELDS = ["vortex", "dipole", "waves"]
+
 VARIANTS = [
     FlowfieldParams(**SMALL),
     FlowfieldParams(**SMALL, band_mm=2.0, spacing_mm=3.5, scale_mm=30.0, min_length_mm=5.0, seed=3),
     FlowfieldParams(**SMALL, band_mm=1.6, spacing_mm=3.1, scale_mm=40.0, seed=7),
+    *(FlowfieldParams(**SMALL, field=field) for field in NEW_FIELDS),
 ]
+
+
+def segment_angles(line: list[tuple[float, float]]) -> np.ndarray:
+    steps = np.diff(np.array(line), axis=0)
+    return np.unwrap(np.arctan2(steps[:, 1], steps[:, 0]))
 
 
 def hole_geoms(pattern: Pattern) -> np.ndarray:
@@ -70,6 +78,7 @@ def test_meta_reports_effective_parameters() -> None:
     assert pattern.name == "flowfield"
     assert pattern.meta == {
         "bands": len(pattern.holes),
+        "field": "noise",
         "band_mm": 2.0,
         "spacing_mm": 3.5,
         "scale_mm": 30.0,
@@ -96,6 +105,43 @@ def test_same_seed_is_deterministic_and_seed_changes_layout() -> None:
 def test_infeasible_params_raise(override: dict[str, float], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         generate(FlowfieldParams(**{**SMALL, **override}))
+
+
+@pytest.mark.parametrize("field", NEW_FIELDS)
+def test_field_variant_passes_validation(field: str) -> None:
+    pattern = generate(FlowfieldParams(field=field, width_mm=80.0, height_mm=60.0))
+    assert pattern.meta["field"] == field
+    report = validate(rasterize(pattern, 200), 200, width_mm=80.0, height_mm=60.0)
+    assert report.ok, str(report)
+
+
+def test_vortex_streamlines_ring_around_swirl_centres() -> None:
+    lines = _streamlines(FlowfieldParams(field="vortex"), np.random.default_rng(0))
+    turns = [segment_angles(line)[-1] - segment_angles(line)[0] for line in lines]
+    assert sum(abs(t) >= 1.75 * np.pi for t in turns) >= 3
+
+
+def test_dipole_has_a_source_and_a_sink_symmetric_about_the_centre() -> None:
+    x, y = np.meshgrid(np.arange(4.0, 77.0), np.arange(4.0, 57.0))
+    angle = _dipole_angle(FlowfieldParams(field="dipole", **SMALL), x, y, np.random.default_rng(0))
+    divergence = np.gradient(np.cos(angle), axis=1) + np.gradient(np.sin(angle), axis=0)
+    source = np.unravel_index(divergence.argmax(), divergence.shape)
+    sink = np.unravel_index(divergence.argmin(), divergence.shape)
+    (sx, sy), (kx, ky) = (x[source], y[source]), (x[sink], y[sink])
+    assert divergence[source] > 1.0 and divergence[sink] < -1.0
+    assert abs(np.hypot(sx - kx, sy - ky) - 0.5 * 53.0) <= 1.5  # pole distance capped by the short side
+    assert abs((sx + kx) / 2 - 40.0) <= 1.0 and abs((sy + ky) / 2 - 30.0) <= 1.0
+
+
+def test_waves_streamlines_swing_around_one_shared_heading() -> None:
+    params = FlowfieldParams(field="waves", scale_mm=40.0, **SMALL)
+    lines = _streamlines(params, np.random.default_rng(0))
+    angles = np.concatenate([segment_angles(line) for line in lines])
+    spread = np.angle(np.exp(1j * (angles - angles[0])))
+    assert np.ptp(spread) <= 2 * WAVE_SWING_RAD + 0.02
+    long_lines = [line for line in lines if (len(line) - 1) * STEP_MM >= params.scale_mm]
+    assert long_lines
+    assert all(np.ptp(segment_angles(line)) >= 2 * WAVE_SWING_RAD - 0.05 for line in long_lines)
 
 
 def test_default_sheet_passes_validation() -> None:

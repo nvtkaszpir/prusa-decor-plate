@@ -8,6 +8,7 @@ from shapely.geometry import Polygon as ShapelyPolygon
 
 from decor_plate.geometry import inner_box
 from decor_plate.guilloche import (
+    EPI_INNER_RATIO,
     INNER_RATIO,
     MIN_CUT_SHARE,
     GuillocheParams,
@@ -15,6 +16,8 @@ from decor_plate.guilloche import (
     lattice,
     period,
     rosette_curves,
+    strand_curves,
+    strand_rows,
     strokes,
     survival,
 )
@@ -25,11 +28,20 @@ from decor_plate.validate import validate
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
 
+NEW_STYLES = ["epitrochoid", "wave", "border"]
+
 VARIANTS = [
     GuillocheParams(**SMALL),
     GuillocheParams(**SMALL, lobes=6, strands=2),
     GuillocheParams(**SMALL, rosette_mm=64.0, lobes=7, strands=3, line_mm=1.8),
+    *(GuillocheParams(**SMALL, style=style) for style in NEW_STYLES),
 ]
+
+
+def _sheet_curves(params: GuillocheParams) -> np.ndarray:
+    """Sine strands of ``params`` covering the area inside the frame, as ``strokes`` lays them."""
+    bounds = inner_box(params.width_mm, params.height_mm, params.frame_mm).bounds
+    return strand_curves(params, bounds, (params.width_mm / 2, params.height_mm / 2))
 
 
 def test_curves_swing_between_inner_and_outer_radius() -> None:
@@ -53,8 +65,66 @@ def test_strands_are_evenly_rotated_copies() -> None:
     assert rings[0].hausdorff_distance(affinity.rotate(rings[0], 360.0 / params.lobes, origin=(0, 0))) < 0.05
 
 
-def test_lattice_is_hexagonal_and_centred_on_the_sheet() -> None:
-    params = GuillocheParams()
+def _outer_tip_sweep(params: GuillocheParams) -> float:
+    """Signed angular sweep of the first curve at its outermost point: > 0 forward, < 0 backward (a loop)."""
+    curve = rosette_curves(params)[0]
+    z = curve[:, 0] + 1j * curve[:, 1]
+    i = int(np.argmax(np.abs(z)))
+    return float((np.conj(z[i]) * (np.roll(z, -1)[i] - np.roll(z, 1)[i])).imag)
+
+
+def test_epitrochoid_arches_bulge_outward_with_loops_inside() -> None:
+    params = GuillocheParams(style="epitrochoid", lobes=5, strands=3)
+    curves = rosette_curves(params)
+    radius = params.rosette_mm / 2
+    radii = np.hypot(curves[..., 0], curves[..., 1])
+    assert radii.max() == pytest.approx(radius, rel=1e-3)
+    assert radii.min() == pytest.approx(EPI_INNER_RATIO * radius, rel=1e-2)
+    ring = shapely.LinearRing(curves[0])
+    assert ring.hausdorff_distance(affinity.rotate(ring, 360.0 / params.lobes, origin=(0, 0))) < 0.05
+    # the epitrochoid sweeps forward round its outer arches; the hypotrochoid loops back at its tips
+    assert _outer_tip_sweep(params) > 0 > _outer_tip_sweep(GuillocheParams(lobes=5, strands=3))
+
+
+def test_wave_bands_twist_evenly_shifted_strands_and_keep_apart() -> None:
+    params = GuillocheParams(style="wave")
+    curves = _sheet_curves(params)
+    bands = curves.reshape(-1, params.strands, *curves.shape[1:])
+    band = bands[len(bands) // 2]
+    x = band[0, :, 0]
+    shift = params.rosette_mm / params.strands
+    inside = (x > x[0] + params.rosette_mm) & (x < x[-1] - params.rosette_mm)
+    for k in range(1, params.strands):
+        # strand k is the first strand moved k / strands of a wavelength along the band
+        assert np.allclose(band[k, inside, 1], np.interp(x[inside] + k * shift, x, band[0, :, 1]), atol=0.05)
+        assert shapely.LineString(band[0]).crosses(shapely.LineString(band[k]))
+    for upper, lower in zip(bands, bands[1:]):
+        channel = shapely.MultiLineString(list(upper)).distance(shapely.MultiLineString(list(lower)))
+        assert channel - params.line_mm >= params.min_gap_mm
+
+
+def test_barleycorn_rows_alternate_phase_and_cross_only_their_neighbours() -> None:
+    params = GuillocheParams(style="border")
+    _, phases = strand_rows(params, 0.0, params.height_mm, params.height_mm / 2)
+    assert np.allclose(np.cos(np.diff(phases)), -1.0)
+    rows = [shapely.LineString(c) for c in _sheet_curves(params)]
+    for j in range(len(rows) - 2):
+        assert rows[j].crosses(rows[j + 1])
+        # every other row runs parallel two pitches away, leaving the grains between them open
+        assert rows[j].distance(rows[j + 2]) - params.line_mm >= params.min_gap_mm
+
+
+@pytest.mark.parametrize("style", NEW_STYLES)
+def test_style_validates_on_small_sheet(style: str) -> None:
+    pattern = generate(GuillocheParams(style=style, width_mm=80.0, height_mm=60.0))
+    assert pattern.meta["style"] == style
+    report = validate(rasterize(pattern, 200), 200, width_mm=80.0, height_mm=60.0)
+    assert report.ok, str(report)
+
+
+@pytest.mark.parametrize("style", ["rosette", "epitrochoid"])
+def test_lattice_is_hexagonal_and_centred_on_the_sheet(style: str) -> None:
+    params = GuillocheParams(style=style)
     centre = (params.width_mm / 2, params.height_mm / 2)
     centres = lattice(params, inner_box(params.width_mm, params.height_mm, params.frame_mm).bounds, centre)
     distances = np.hypot(*(centres[:, None, :] - centres[None, :, :]).transpose(2, 0, 1))
@@ -112,6 +182,19 @@ def test_crowded_rosette_raises_with_feasible_suggestion() -> None:
     suggested = float(re.search(r"rosette_mm >= ([\d.]+)", str(error.value)).group(1))
     assert suggested > 30.0
     assert generate(GuillocheParams(**SMALL, rosette_mm=suggested)).holes
+
+
+def test_crowded_barleycorn_raises_with_feasible_suggestion() -> None:
+    with pytest.raises(ValueError, match=r"barleycorn rows.*drop \d+% of the white area.*rosette_mm >= ") as error:
+        generate(GuillocheParams(**SMALL, style="border", rosette_mm=12.0))
+    suggested = float(re.search(r"rosette_mm >= ([\d.]+)", str(error.value)).group(1))
+    assert generate(GuillocheParams(**SMALL, style="border", rosette_mm=suggested)).holes
+
+
+def test_sparse_rosettes_that_miss_their_neighbours_raise() -> None:
+    # a single three-lobed strand leaves gaps between neighbouring rosettes: each would be a black island
+    with pytest.raises(ValueError, match="black islands"):
+        generate(GuillocheParams(**SMALL, lobes=3, strands=1))
 
 
 def test_non_default_variant_validates() -> None:

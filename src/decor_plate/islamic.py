@@ -1,8 +1,20 @@
-"""Islamic geometric strapwork: 8-pointed stars on a truncated square (4.8.8) tiling.
+"""Islamic geometric strapwork: Hankin star patterns on four Archimedean tilings.
 
-The motif follows Hankin's "polygons in contact" method (Kaplan 2005). The underlying
-tiling has regular octagons of width ``tile_mm`` centred on a square lattice of that
-period (one octagon on the sheet centre) and squares in the gaps between them. From every
+The motif follows Hankin's "polygons in contact" method (Kaplan 2005,
+https://cs.uwaterloo.ca/~csk/publications/Papers/kaplan_2005.pdf), whose classic tilings
+give the ``tiling`` variants, each with one large tile of width ``tile_mm`` on the sheet centre:
+
+* ``octagons`` (4.8.8): octagons on a square lattice of period ``tile_mm``, squares between
+  them; 8-pointed stars, default contact angle 67.5 degrees;
+* ``hexagons`` (6.6.6): hexagons on a triangular lattice of period ``tile_mm``; interlaced
+  6-pointed stars and hexagons, default 60 degrees;
+* ``dodecagons`` (4.6.12): dodecagons on a triangular lattice of period ``tile_mm`` plus one
+  edge, squares between neighbouring dodecagons, hexagons in the triangles; 12-pointed
+  rosettes, default 70 degrees;
+* ``squares`` (4.4.4.4): squares on a square lattice of period ``tile_mm``; 4-pointed stars
+  and crosses, default 60 degrees.
+
+The per-tiling default applies while ``contact_angle_deg`` keeps its default value. From every
 tile edge midpoint two rays enter the tile at ``contact_angle`` to the edge; the ray
 heading for a tile vertex meets its mirror image from the neighbouring edge on the
 centre-vertex line. For a regular n-gon with apothem ``r`` that meeting point lies at
@@ -16,7 +28,9 @@ so the strap network is connected.
 
 Why the contest rules hold:
 
-* feature width: straps are the rings buffered by ``strap_mm / 2`` (>= min feature);
+* feature width: straps are the rings buffered by ``strap_mm / 2`` (>= min feature); where
+  the opening drops the white region beyond a star valley, the black wedge left there is
+  filleted with radius min_feature / 2 if it is sharper than ``ACUTE_CORNER_DEG``;
 * gap width and connectivity: holes are the white regions between straps opened with a
   disk of radius >= min_gap / 2 (``geometry.strokes_to_holes``), disjoint and simply
   connected inside the solid inner rectangle;
@@ -36,8 +50,8 @@ import shapely
 from shapely.geometry import Polygon as ShapelyPolygon
 from shapely.geometry.base import BaseGeometry
 
-from decor_plate.geometry import fillet_radius, hole_pattern, inner_box, strokes_to_holes
-from decor_plate.spec import FRAME_MM, MIN_FEATURE_MM, MIN_GAP_MM, SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern
+from decor_plate.geometry import QUAD_SEGS, coords, fillet_radius, hole_pattern, inner_box, strokes_to_holes
+from decor_plate.spec import FRAME_MM, MIN_FEATURE_MM, MIN_GAP_MM, SHEET_HEIGHT_MM, SHEET_WIDTH_MM, Pattern, Polygon
 
 MIN_KEPT_SHARE = 0.7
 """Least share of the white area that must survive the min-gap opening for a tile size to be accepted."""
@@ -47,6 +61,12 @@ TILE_SEARCH_STEP = 1.1
 
 SQUARE_APOTHEM = 1 / (2 * (1 + math.sqrt(2)))
 """Square apothem per lattice period: 4.8.8 squares have the octagon edge length ``tile / (1 + sqrt 2)``."""
+
+ACUTE_CORNER_DEG = 80.0
+"""Black corners sharper than this (star valleys whose neighbouring white region was too narrow to keep) get filleted."""
+
+WELD_MM = 1e-6
+"""Overlap that welds a fillet to its hole despite floating-point slivers."""
 
 Tiling = Literal["octagons", "hexagons", "dodecagons", "squares"]
 
@@ -108,6 +128,7 @@ def _hankin_rings(centres: np.ndarray, sides: int, apothem: float, phase: float,
 
 
 def _square_lattice(cx: float, cy: float, reach: int, period: float) -> np.ndarray:
+    """Square lattice of ``period`` with ``reach`` points on each side of the centre."""
     steps = np.arange(-reach, reach + 1, dtype=float) * period
     gx, gy = np.meshgrid(steps + cx, steps + cy)
     return np.column_stack([gx.ravel(), gy.ravel()])
@@ -161,7 +182,7 @@ def straps(p: IslamicParams) -> BaseGeometry:
 
 
 def _kept_share(p: IslamicParams) -> float:
-    """Share of the white area of one lattice period (around an octagon) that survives the min-gap opening.
+    """Share of the white area of one lattice period (around the large tile) that survives the min-gap opening.
 
     The opening is local, so white regions are opened on a two-period patch that holds every
     region reaching into the central period whole.
@@ -200,12 +221,34 @@ def _validate(p: IslamicParams) -> None:
         )
 
 
+def _fillet_acute_valleys(holes: list[Polygon], min_feature_mm: float) -> list[Polygon]:
+    """Fill the hole valleys that leave a black wedge sharper than ``ACUTE_CORNER_DEG`` with a fillet of radius ``min_feature / 2``.
+
+    A closing by that radius fills every valley; only fillets larger than the one of an
+    ``ACUTE_CORNER_DEG`` corner are kept, so obtuse valleys stay sharp.
+    """
+    r = min_feature_mm / 2
+    half = math.radians(ACUTE_CORNER_DEG) / 2
+    least_fillet = r * r * (1 / math.tan(half) - (math.pi / 2 - half))
+    filleted: list[Polygon] = []
+    for ring in holes:
+        hole = ShapelyPolygon(ring)
+        closed = hole.buffer(r, quad_segs=QUAD_SEGS).buffer(-r, quad_segs=QUAD_SEGS)
+        fillets = [part for part in shapely.get_parts(closed.difference(hole)) if part.area > least_fillet]
+        if fillets:
+            # Fillets meet the hole along its edges; the tiny overlap keeps the union one polygon.
+            ring = coords(shapely.union_all([hole, *shapely.buffer(fillets, WELD_MM)]).intersection(closed))
+        filleted.append(ring)
+    return filleted
+
+
 def generate(params: IslamicParams) -> Pattern:
-    """Build the 8-pointed star strapwork; raises ``ValueError`` if the minimum feature/gap rules cannot be met."""
+    """Build the star strapwork of ``params.tiling``; raises ``ValueError`` if the minimum feature/gap rules cannot be met."""
     p = params
     _validate(p)
     inner = inner_box(p.width_mm, p.height_mm, p.frame_mm)
     holes = strokes_to_holes(straps(p), inner, radius_mm=fillet_radius(p.corner_mm, p.min_gap_mm), min_feature_mm=p.min_feature_mm)
+    holes = _fillet_acute_valleys(holes, p.min_feature_mm)
     meta: dict[str, object] = {
         "tiling": p.tiling,
         "tile_mm": round(p.tile_mm, 4),
