@@ -1,6 +1,9 @@
 # prusa-decor-plate
 
-Disclaimer: Everything in here is generated using Anthropic Claude Opus 5.5 or Fable 5.2
+!!! warning "AI generated"
+
+    Everything in here is generated using Anthropic Claude Opus 5.5 or Fable 5.2,
+    and the only content that was not generated is `discovery.md` :D
 
 See [https://nvtkaszpir.github.io/prusa-decor-plate/](https://nvtkaszpir.github.io/prusa-decor-plate/) as standalone GitHub page,
 generated from this repo.
