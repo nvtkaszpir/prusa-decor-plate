@@ -69,6 +69,12 @@ def test_build_writes_gallery_pages_and_images(tmp_path: Path) -> None:
         if job.options:
             assert f"`{s}` · `{flag_args(job.options)}`" in page
     assert "uv run decor-plate maze --grid " in (docs / "gallery/maze.md").read_text()
+    index = (docs / "index.md").read_text()
+    total = len(_stems())
+    assert "{{" not in index
+    assert f"{len(NAMES)} pattern families and {total - len(NAMES)} variants, {total} images in total." in index
+    assert "uv sync\nuv run decor-plate camo\n" in index
+    assert "uv run decor-plate camo --help\nuv run decor-plate all --variants --jobs 8\n" in index
 
 
 def test_build_license_sections_and_link_rewrites(tmp_path: Path) -> None:

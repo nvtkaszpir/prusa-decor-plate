@@ -7,8 +7,9 @@ Render the images first, then generate ``docs/`` and build the site::
     zensical build
 
 The docs directory is wiped and rewritten on every run; its content depends only on the registry,
-the images and the repository's ``licenses.md``, ``constraints-reverse-engineering.md``,
-``transfer-2d-paper-print-onto-first-layer-of-3d-print.md``, ``discovery.md`` and ``LICENSE``.
+the images, the landing-page template ``index.md`` beside this module and the repository's ``licenses.md``,
+``constraints-reverse-engineering.md``, ``transfer-2d-paper-print-onto-first-layer-of-3d-print.md``,
+``discovery.md`` and ``LICENSE``.
 """
 
 from __future__ import annotations
@@ -26,7 +27,6 @@ from PIL.PngImagePlugin import PngInfo
 from decor_plate.cli import Job, _names, all_jobs
 from decor_plate.patterns import DESCRIPTIONS, PATTERNS
 
-CONTEST_URL = "https://blog.prusa3d.com/the-decor-sheet-contest-choose-the-next-design-and-win-a-usd-500-voucher/"
 MAX_WIDTH = 900
 """Images wider than this are downscaled for the site."""
 
@@ -47,8 +47,12 @@ LINK_TARGETS = {**COPIED, "LICENSE": "license.md", "README.md": "index.md"}
 THEME_DIR = "theme"
 """Repository directory copied verbatim into the docs root: stylesheets and assets referenced by zensical.toml."""
 
+INDEX_TEMPLATE = Path(__file__).with_name("index.md")
+"""Hand-written landing page; its ``{{ name }}`` tokens are filled in by ``index_page``."""
+
 _LINK = re.compile(r"\]\((?P<target>[^)#\s]+)(?P<anchor>#[^)\s]*)?\)")
 _CELL_SPLIT = re.compile(r"(?<!\\)\|")
+_TOKEN = re.compile(r"\{\{ (\w+) \}\}")
 
 
 def stem(job: Job) -> str:
@@ -131,55 +135,21 @@ def _variant_count(n: int) -> str:
 
 
 def index_page(families: dict[str, list[Job]]) -> str:
+    """``index.md`` beside this module with its ``{{ name }}`` tokens filled in; ``KeyError`` on an unknown token."""
     first, jobs = next(iter(families.items()))
     variant = next((j for j in jobs if j.options), None)
     n_jobs = sum(map(len, families.values()))
     usage = [f"uv run decor-plate {first}"]
     if variant is not None:
         usage.append(f"uv run decor-plate {first} {flag_args(variant.options)}")
-    usage += [
-        f"uv run decor-plate {first} --help",
-        "uv run decor-plate all --variants --jobs 8",
-    ]
-    lines = [
-        "# Prusa Decor Sheet pattern generator",
-        "",
-        "`decor-plate` generates black-and-white stencil patterns (weaves, mazes, tilings, fractals, op-art and more)",
-        f"for the [Prusa Decor Sheet contest]({CONTEST_URL}), and checks every result against the contest rules.",
-        "",
-        "## Contest rules in short",
-        "",
-        "- The sheet footprint is exactly 254 x 251 mm (width x height).",
-        "- A solid, uncut 5 mm frame runs around the whole perimeter.",
-        "- Every line or solid feature and every gap is at least 1.5 mm wide.",
-        "- All material is one connected region tied to the frame: no floating islands.",
-        "- The design is a repeating, all-over pattern, not a single centred illustration.",
-        "",
-        "In every image, **black is stencil material** (including the frame) and **white is cut out**.",
-        "[Constraints](constraints.md) explains where these rules come from.",
-        "",
-        "## Contents",
-        "",
-        f"- [Gallery](gallery/index.md): {len(families)} pattern families and {n_jobs - len(families)} variants,"
-        f" {n_jobs} images in total.",
-        "- [Constraints](constraints.md): why the contest rules are what they are.",
-        "- [Print test](print-test.md): testing a pattern on the bottom of a 3D print with an office printer.",
-        "- [Licenses](licenses.md): origin and contest eligibility of every pattern family.",
-        "- [License](license.md): the MIT License of the code.",
-        "",
-        "## Usage",
-        "",
-        "```sh",
-        "uv sync",
-        *usage,
-        "```",
-        "",
-        "Each run writes a production PNG, an SVG and a preview image to `out/` and prints the rule checks.",
-        "Every pattern option is a flag (`--field-name value`; on/off options as `--x` / `--no-x`).",
-        "The gallery images are 100 dpi renders; generate full-resolution files with the CLI.",
-        "",
-    ]
-    return "\n".join(lines)
+    usage.append(f"uv run decor-plate {first} --help")
+    values = {
+        "families": str(len(families)),
+        "variants": str(n_jobs - len(families)),
+        "images": str(n_jobs),
+        "usage": "\n".join(usage),
+    }
+    return _TOKEN.sub(lambda m: values[m[1]], INDEX_TEMPLATE.read_text(encoding="utf-8"))
 
 
 def gallery_page(families: dict[str, list[Job]]) -> str:

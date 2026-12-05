@@ -26,6 +26,7 @@ tasks:
       - out/docs/*.png
       - exclude: out/docs/gallery*.png
       - src/decor_plate/docsite.py
+      - src/decor_plate/index.md
       - src/decor_plate/patterns.py
       - src/decor_plate/cli.py
       - licenses.md
