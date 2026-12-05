@@ -2,8 +2,8 @@
 
 Disclaimer: Everything in here is generated using Anthropic Claude Opus 5.5 or Fable 5.2
 
-See [github page](https://nvtkaszpir.github.io/prusa-decor-plate/) pr everything you see here.
-
+See [https://nvtkaszpir.github.io/prusa-decor-plate/](https://nvtkaszpir.github.io/prusa-decor-plate/) as standalone GitHub page,
+generated from this repo.
 
 The contents are for educational purposes only, some patterns are still copyrighted, see [licenses.md](licenses.md).
 The code is released under the MIT License ([LICENSE](LICENSE)); it covers the code only, not the generated
@@ -17,7 +17,6 @@ Generator for black-and-white stencil patterns (a "carbon fiber" weave, a maze, 
 op-art and more) for the
 [Prusa Decor Sheet contest](https://blog.prusa3d.com/the-decor-sheet-contest-choose-the-next-design-and-win-a-usd-500-voucher/).
 Each pattern produces a production PNG, an SVG and a preview image, and is checked against the contest rules.
-
 
 ![gallery](out/gallery.png)
 
