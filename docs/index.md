@@ -1,5 +1,10 @@
 # Prusa Decor Sheet pattern generator
 
+!!! warning "AI generated"
+
+    Everything in here is generated using Anthropic Claude Opus 5.5 or Fable 5.2,
+    and the only content that was not generated is `discovery.md` :D
+
 `decor-plate` generates black-and-white stencil patterns (weaves, mazes, tilings, fractals, op-art and more)
 for the [Prusa Decor Sheet contest](https://blog.prusa3d.com/the-decor-sheet-contest-choose-the-next-design-and-win-a-usd-500-voucher/), and checks every result against the contest rules.
 
