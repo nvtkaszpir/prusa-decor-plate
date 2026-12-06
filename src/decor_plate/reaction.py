@@ -8,6 +8,9 @@ Pearson's classes, http://mrob.com/pub/comp/xmorphia).  The simulation runs on a
 over the inner rectangle whose cell size follows ``feature_mm``; the concentration field is
 upsampled to a fine raster, thresholded at its mid value and cleaned up there, then vectorised.
 Each preset runs its own step count, just long enough for its pattern to fill the grid and settle.
+The ``fingerprint`` style grows long parallel ridges from a few sparse, jittered seeds (like a
+fingerprint or a Turing labyrinth); ``zebra`` aligns the stripes with y by letting V diffuse faster
+vertically than horizontally (anisotropic diffusion).
 
 The phase that does not percolate becomes white: V spots, stripes and worms are cut out of a U
 background, while the coral's V network is so branched that it is kept as material and the U
@@ -51,7 +54,7 @@ from decor_plate.spec import (
     Polygon,
 )
 
-Style = Literal["spots", "stripes", "coral", "worms"]
+Style = Literal["spots", "stripes", "coral", "worms", "fingerprint", "zebra"]
 
 
 class _Preset(NamedTuple):
@@ -61,18 +64,24 @@ class _Preset(NamedTuple):
     diffusion: float  # fraction of Karl Sims' diffusion rates (SIMS_DIFFUSION_U, SIMS_DIFFUSION_V)
     cells: float  # simulation cells across one white spot or stripe
     steps: int  # default step count: enough for the pattern to fill the grid and settle
+    seed_area: float  # grid cells per initial V seed (sparse, jittered seeds); 0 uses SEED_COVERAGE (dense seeds)
+    stretch: float  # V diffusion along y relative to isotropic (1 = isotropic; > 1 aligns stripes with y); must be in (0, 2)
 
 
 PRESETS: dict[str, _Preset] = {
-    "spots": _Preset(0.035, 0.065, True, 0.25, 4.6, 5000),
-    "stripes": _Preset(0.035, 0.06, True, 0.25, 3.25, 4000),
-    "coral": _Preset(0.0545, 0.062, False, 0.25, 3.75, 4000),
-    "worms": _Preset(0.078, 0.061, True, 0.5, 4.6, 6000),
+    "spots": _Preset(0.035, 0.065, True, 0.25, 4.6, 5000, 0.0, 1.0),
+    "stripes": _Preset(0.035, 0.06, True, 0.25, 3.25, 4000, 0.0, 1.0),
+    "coral": _Preset(0.0545, 0.062, False, 0.25, 3.75, 4000, 0.0, 1.0),
+    "worms": _Preset(0.078, 0.061, True, 0.5, 4.6, 6000, 0.0, 1.0),
+    "fingerprint": _Preset(0.029, 0.057, True, 0.25, 3.25, 25000, 12000.0, 1.0),
+    "zebra": _Preset(0.035, 0.06, True, 0.25, 3.25, 8000, 0.0, 1.3),
 }
 """Lower diffusion forms the same pattern about sqrt(diffusion) as wide in cells, so a coarser and much
 cheaper grid; the worms' rounded ends turn blocky below half of Sims' rates.  Spots fill the grid by
 splitting from the seeds after about 5000 steps, stripes and coral settle by 4000 (they only coarsen
-slowly afterwards), and the worms keep growing until about 6000."""
+slowly afterwards), and the worms keep growing until about 6000.  The fingerprint needs 25000 steps
+for its ridges, grown from about three seeds on the contest sheet, to fill the grid; the zebra settles
+by 8000."""
 
 SIMS_DIFFUSION_U = 1.0
 SIMS_DIFFUSION_V = 0.5
@@ -94,7 +103,7 @@ V_FLOOR = 1e-6
 
 @dataclass(frozen=True)
 class ReactionParams:
-    style: Style = "coral"  # Gray-Scott preset: spots, fingerprint stripes, coral labyrinth or worms
+    style: Style = "coral"  # Gray-Scott preset: spots, stripes, coral labyrinth, worms, fingerprint ridges or zebra
     feature_mm: float = 4.0  # approximate width of a white spot or stripe; sets the simulation cell size
     steps: int = 0  # simulation time steps; 0 uses the style's own settling count (PRESETS)
     seed: int = 0
@@ -143,22 +152,37 @@ class _Field:
 
 
 def _diffuse(
-    src: _Field, rate: float, centre: float, out: np.ndarray, vertical: np.ndarray, edges: np.ndarray
+    src: _Field,
+    rate: float,
+    centre: float,
+    out: np.ndarray,
+    vertical: np.ndarray,
+    edges: np.ndarray,
+    stretch: float = 1.0,
 ) -> None:
     """``rate`` times the 9-point Laplacian's neighbour terms plus ``centre`` times ``src``, into ``out``.
 
     ``out`` covers ``src.rows``; ``vertical`` (two longer) and ``edges`` are work buffers.
     Writing into preallocated buffers avoids allocating (and page-faulting) fresh arrays every step.
+    With ``stretch`` != 1 the vertical edge neighbours weigh ``stretch`` and the horizontal ones
+    ``2 - stretch`` times their usual weight; the weights still sum to 1, so ``centre`` is unchanged.
     """
     src.wrap()
     f, w, n = src.flat, src.width, out.size
     np.add(f[: n + 2], f[2 * w : 2 * w + n + 2], out=vertical)
     np.add(vertical[:-2], vertical[2:], out=out)
     out *= np.float32(LAPLACIAN_CORNER * rate)
-    np.add(vertical[1:-1], f[w : w + n], out=edges)
-    edges += f[w + 2 : w + 2 + n]
-    edges *= np.float32(LAPLACIAN_EDGE * rate)
-    out += edges
+    if stretch == 1.0:
+        np.add(vertical[1:-1], f[w : w + n], out=edges)
+        edges += f[w + 2 : w + 2 + n]
+        edges *= np.float32(LAPLACIAN_EDGE * rate)
+        out += edges
+    else:
+        np.multiply(vertical[1:-1], np.float32(LAPLACIAN_EDGE * rate * stretch), out=edges)
+        out += edges
+        np.add(f[w : w + n], f[w + 2 : w + 2 + n], out=edges)
+        edges *= np.float32(LAPLACIAN_EDGE * rate * (2 - stretch))
+        out += edges
     np.multiply(src.rows, np.float32(centre), out=edges)
     out += edges
 
@@ -170,10 +194,16 @@ def _simulate(shape: tuple[int, int], preset: _Preset, steps: int, rng: np.rando
     -feed * U and -(feed + kill) * V fold into the Laplacian's centre weight.
     """
     us, vs = [_Field(shape, 1.0) for _ in range(2)], [_Field(shape, 0.0) for _ in range(2)]
-    seeds = rng.random(shape) < SEED_COVERAGE / SEED_CELLS**2
+    if preset.seed_area:
+        count = max(1, round(shape[0] * shape[1] / preset.seed_area))
+        seeds = np.zeros(shape, bool)
+        seeds[rng.integers(0, shape[0], count), rng.integers(0, shape[1], count)] = True
+    else:
+        seeds = rng.random(shape) < SEED_COVERAGE / SEED_CELLS**2
     seeded = ndimage.binary_dilation(seeds, np.ones((SEED_CELLS, SEED_CELLS), bool))
     us[0].grid[1:-1, 1:-1][seeded] = 0.5
-    vs[0].grid[1:-1, 1:-1][seeded] = 0.5
+    # Sparse square seeds would grow four-fold symmetric figures; jittered V breaks the symmetry.
+    vs[0].grid[1:-1, 1:-1][seeded] = rng.uniform(0.25, 0.75, int(seeded.sum())) if preset.seed_area else 0.5
 
     feed, floor = np.float32(preset.feed), np.float32(V_FLOOR)
     rate_u, rate_v = preset.diffusion * SIMS_DIFFUSION_U, preset.diffusion * SIMS_DIFFUSION_V
@@ -189,7 +219,7 @@ def _simulate(shape: tuple[int, int], preset: _Preset, steps: int, rng: np.rando
         _diffuse(u, rate_u, centre_u, u_next.rows, vertical, edges)
         u_next.rows -= uvv
         u_next.rows += feed
-        _diffuse(v, rate_v, centre_v, v_next.rows, vertical, edges)
+        _diffuse(v, rate_v, centre_v, v_next.rows, vertical, edges, preset.stretch)
         v_next.rows += uvv
         np.maximum(v_next.rows, floor, out=v_next.rows)
     return vs[steps % 2].grid[1:-1, 1:-1].copy()

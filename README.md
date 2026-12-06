@@ -177,6 +177,9 @@ renders each of them, plus one variant per flipped bool option (e.g. `dither-inv
   pentagon is a disjoint hole.
 - **rhombille** (`--shade` none, top, left, right, sides, tumbling) - tumbling blocks cube illusion; the rhombs
   are disjoint holes, and shaded faces stay solid.
+- **hatchcubes** (`--hatch` spin, pillars, planks; `--top` hatched, open, solid; `--stripes`, default 4;
+  `--cube-mm`, default 26) - isometric cubes with every face hatched by parallel stripes; each stripe is a
+  disjoint hole, `--top open` leaves the top face one rhomb hole and `--top solid` keeps it black.
 - **herringbone** (`--style` herringbone, chevron, double, versailles; `--angle` 45, 0) - parquet layouts;
   the planks are disjoint holes in a grout network.
 - **bricks** (`--bond` flemish, running, stack, english, basketweave) - brick bonds; the bricks are disjoint
@@ -324,8 +327,9 @@ renders each of them, plus one variant per flipped bool option (e.g. `dither-inv
   by black.
 - **topographic** (`--terrain` hills, ridges, islands, crater) - terrain contours as dashed white bands with
   black bridges, because closed contours would enclose islands.
-- **woodgrain** (`--cut` plank, knots, endgrain, burl) - growth rings as dashed white bands, bridged like the
-  topographic contours.
+- **woodgrain** (`--cut` plank, knots, endgrain, burl, knotty) - growth rings as dashed white bands, bridged
+  like the topographic contours; `knotty` scatters small eye-shaped knots (a pupil between two lid arcs)
+  through the grain.
 - **spaghetti** (`--style` woven, tangle, curly, strands) - noodles as black strokes rooted in the frame, or
   as white bands broken at every under-crossing.
 - **stringart** (`--style` parabola_corners, cardioid, grid_weave, pegs_tangent, spiral_web) - straight strings
@@ -342,8 +346,9 @@ renders each of them, plus one variant per flipped bool option (e.g. `dither-inv
   space-colonisation trees, all grown out of the frame.
 - **lightning** (`--style` bolts, lichtenberg, infill, storm) - branching discharge trees; every tree hangs
   from the frame.
-- **reaction** (`--style` coral, spots, stripes, worms) - Gray-Scott reaction-diffusion; the non-percolating
-  phase is cut and small black islands are removed.
+- **reaction** (`--style` coral, spots, stripes, worms, fingerprint, zebra) - Gray-Scott reaction-diffusion;
+  the non-percolating phase is cut and small black islands are removed. `fingerprint` grows long parallel
+  ridges from a few seeds; `zebra` aligns the stripes with anisotropic diffusion.
 - **circles** (`--style` packing, apollonian, poisson, bubbles, concentric) - circle packings and gaskets; the
   circles are disjoint holes.
 - **animal** (`--skin` giraffe, leopard, zebra, snake, cheetah, cow, cow_spotted, dalmatian) - animal skins drawn

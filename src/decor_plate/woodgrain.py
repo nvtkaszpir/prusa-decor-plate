@@ -15,7 +15,9 @@ wobbled by noise and deflected around knots (https://arxiv.org/abs/1511.04224, L
   by radial drying checks that run from the bark towards the pith
   (https://eri.nau.edu/wp-content/uploads/2021/12/Air-Drying-of-Lumber.pdf, "End checks");
 * ``burl``: a burl's swirling grain, many small rings ("eyes") twisted by local vortices
-  (https://canadianwoodworking.com/techniques_and_tips/beauty-of-burls).
+  (https://canadianwoodworking.com/techniques_and_tips/beauty-of-burls);
+* ``knotty``: nearly straight, calm grain flowing around many small eye-shaped knots, each an
+  elliptical pupil hole between an upper and a lower lid arc that stay open at both corners.
 
 The field is measured in mm across the grain.  A knot of across-grain radius ``b`` adds the
 perturbation ``-Y b / r`` outside its (stretched) circle, making the field ``Y (1 - b / r)``:
@@ -46,7 +48,7 @@ from typing import Literal
 import numpy as np
 from contourpy import LineType, contour_generator
 from scipy import ndimage
-from shapely import unary_union
+from shapely import affinity, unary_union
 from shapely.geometry import LineString, Point
 from shapely.geometry import Polygon as ShapelyPolygon
 from shapely.geometry.base import BaseGeometry
@@ -104,6 +106,36 @@ KNOT_CLEARANCE = 1.6
 KNOT_ATTEMPTS = 500
 """Random placements tried before settling for fewer knots."""
 
+KNOTTY_AREA_MM2 = 2200.0
+"""Knotty cut: one eye knot per this much inner area (at least one)."""
+
+KNOTTY_RADIUS_MM = (4.0, 6.5)
+"""Knotty cut: range of the knot radius across the grain."""
+
+KNOTTY_ELONGATION = (1.6, 2.4)
+"""Knotty cut: range of the knot's along-grain to across-grain radius ratio."""
+
+KNOTTY_ATTEMPTS = 2000
+"""Knotty cut: random placements tried before settling for fewer knots."""
+
+KNOTTY_REACH = 8.0
+"""Knotty cut: the knot's deflection of the grain fades to zero at this many radii."""
+
+KNOTTY_PUPIL = 0.3
+"""Knotty cut: pupil radii as a fraction of the knot radii."""
+
+KNOTTY_WAVE_MM = 1.5
+"""Knotty cut: slow-wave amplitude, calmer than ``PLANK_WAVE_MM``."""
+
+KNOTTY_LID_MARGIN_MM = 0.1
+"""Knotty cut: extra opening between the two lid arcs at the eye corners."""
+
+LID_POINTS = 33
+"""Points sampled along one eye lid arc."""
+
+EYE_QUAD_SEGS = 16
+"""Quarter-circle segments of the eye pupil outline."""
+
 PITH_OFFSET = 0.25
 """Largest pith offset from the centre, as a fraction of the inner width/height."""
 
@@ -158,12 +190,12 @@ BURL_SOFTNESS_MM = 5.0
 GOLDEN = (math.sqrt(5) - 1) / 2
 """Dash phase step between consecutive open grain lines, so bridges never line up."""
 
-Cut = Literal["plank", "knots", "endgrain", "burl"]
+Cut = Literal["plank", "knots", "endgrain", "burl", "knotty"]
 
 
 @dataclass(frozen=True)
 class WoodgrainParams:
-    cut: Cut = "plank"  # plank (long grain) | knots (grain around knots) | endgrain (rings and checks) | burl (swirls)
+    cut: Cut = "plank"  # plank (long grain) | knots (grain around knots) | endgrain (rings and checks) | burl (swirls) | knotty (many small eye knots)
     spacing_mm: float = 4.0  # minimum distance between neighbouring grain-line centrelines
     band_mm: float = 1.8  # white grain band width
     dash_mm: float = 60.0  # length of each white dash along a grain line
@@ -205,25 +237,35 @@ def _noise(shape: tuple[int, ...], sigma_mm: tuple[float, float], rng: np.random
     return z / np.abs(z).max()
 
 
-def _plank(X: np.ndarray, Y: np.ndarray, tilt: float, rng: np.random.Generator) -> np.ndarray:
+def _plank(
+    X: np.ndarray, Y: np.ndarray, tilt: float, rng: np.random.Generator, wave_mm: float = PLANK_WAVE_MM
+) -> np.ndarray:
     """Distance across a slightly tilted grain, wobbled by slow waves and short ripples."""
     across = Y * math.cos(tilt) - X * math.sin(tilt)
-    waves = PLANK_WAVE_MM * _noise(X.shape, PLANK_WAVE_SIGMA_MM, rng)
+    waves = wave_mm * _noise(X.shape, PLANK_WAVE_SIGMA_MM, rng)
     return across + waves + PLANK_RIPPLE_MM * _noise(X.shape, PLANK_RIPPLE_SIGMA_MM, rng)
 
 
 def _knot_sites(
-    bounds: tuple[float, float, float, float], rng: np.random.Generator
+    bounds: tuple[float, float, float, float],
+    rng: np.random.Generator,
+    *,
+    area_mm2: float = KNOT_AREA_MM2,
+    radius_mm: tuple[float, float] = KNOT_RADIUS_MM,
+    elongation: tuple[float, float] = KNOT_ELONGATION,
+    attempts: int = KNOT_ATTEMPTS,
 ) -> list[tuple[float, float, float, float]]:
     """Non-overlapping knots ``(cx, cy, along-grain radius, across-grain radius)`` inside ``bounds``."""
     x0, y0, x1, y1 = bounds
-    count = max(1, round((x1 - x0) * (y1 - y0) / KNOT_AREA_MM2))
+    count = max(1, round((x1 - x0) * (y1 - y0) / area_mm2))
     knots: list[tuple[float, float, float, float]] = []
-    for _ in range(KNOT_ATTEMPTS):
+    for _ in range(attempts):
         if len(knots) == count:
             break
-        b = rng.uniform(*KNOT_RADIUS_MM)
-        a = b * rng.uniform(*KNOT_ELONGATION)
+        b = rng.uniform(*radius_mm)
+        a = b * rng.uniform(*elongation)
+        if x1 - x0 <= 2 * a or y1 - y0 <= 2 * b:
+            continue
         cx, cy = rng.uniform(x0 + a, x1 - a), rng.uniform(y0 + b, y1 - b)
         if all(math.hypot(cx - kx, cy - ky) > KNOT_CLEARANCE * (a + ka) for kx, ky, ka, _ in knots):
             knots.append((cx, cy, a, b))
@@ -243,6 +285,58 @@ def _knots(
         rings = rng.choice((-1.0, 1.0)) * (b - r) - across
         z += np.where(r < b, rings, -across * b / r)
     return z
+
+
+def _lid(cx: float, cy: float, a: float, b: float, tilt: float, sign: int, p: WoodgrainParams) -> ShapelyPolygon:
+    """One eye lid: a band along the upper (``sign`` 1) or lower (-1) half of the knot ellipse.
+
+    The arc stops short of the ellipse's ends so the two lids leave a bridge-wide opening of
+    material at both eye corners.
+    """
+    t0 = math.asin(min(1.0, (p.bridge_mm + p.band_mm + KNOTTY_LID_MARGIN_MM) / (2 * b)))
+    theta = np.linspace(t0, math.pi - t0, LID_POINTS)
+    c, s = math.cos(tilt), math.sin(tilt)
+    along, across = a * np.cos(theta), sign * b * np.sin(theta)
+    points = np.column_stack([cx + along * c - across * s, cy + along * s + across * c])
+    return LineString(points).buffer(p.band_mm / 2, cap_style="flat")
+
+
+def _knotty(
+    X: np.ndarray,
+    Y: np.ndarray,
+    tilt: float,
+    bounds: tuple[float, float, float, float],
+    p: WoodgrainParams,
+    rng: np.random.Generator,
+) -> tuple[np.ndarray, list[ShapelyPolygon]]:
+    """Grain deflection around many small eye knots, and the eyes (pupil, upper lid, lower lid per knot).
+
+    Unlike ``_knots``, each deflection is windowed by a smoothstep that fades to zero at
+    ``KNOTTY_REACH`` radii, so far knots do not add up, and the field is flat inside the knot:
+    the eye holds only its pupil and lids, no rings.
+    """
+    c, s = math.cos(tilt), math.sin(tilt)
+    z = np.zeros_like(X)
+    eyes: list[ShapelyPolygon] = []
+    sites = _knot_sites(
+        bounds,
+        rng,
+        area_mm2=KNOTTY_AREA_MM2,
+        radius_mm=KNOTTY_RADIUS_MM,
+        elongation=KNOTTY_ELONGATION,
+        attempts=KNOTTY_ATTEMPTS,
+    )
+    for cx, cy, a, b in sites:
+        along = ((X - cx) * c + (Y - cy) * s) * (b / a)
+        across = (Y - cy) * c - (X - cx) * s
+        r = np.maximum(np.hypot(along, across), 1e-9)
+        t = np.clip((r - b) / ((KNOTTY_REACH - 1) * b), 0.0, 1.0)
+        window = 1 - t * t * (3 - 2 * t)
+        z += np.where(r < b, -across, -across * (b / r) * window)
+        pupil = Point(cx, cy).buffer(1.0, quad_segs=EYE_QUAD_SEGS)
+        pupil = affinity.rotate(affinity.scale(pupil, KNOTTY_PUPIL * a, KNOTTY_PUPIL * b), math.degrees(tilt))
+        eyes += [pupil, _lid(cx, cy, a, b, tilt, 1, p), _lid(cx, cy, a, b, tilt, -1, p)]
+    return z, eyes
 
 
 def _pith(bounds: tuple[float, float, float, float], rng: np.random.Generator) -> tuple[float, float]:
@@ -338,6 +432,11 @@ def _field(
             return _rings(X, Y, pith, rng), [core, *_checks(pith, bounds, p.band_mm, rng)]
         case "burl":
             return _burl(X, Y, bounds, rng), []
+        case "knotty":
+            tilt = rng.uniform(-PLANK_TILT, PLANK_TILT)
+            base = _plank(X, Y, tilt, rng, KNOTTY_WAVE_MM)
+            z, eyes = _knotty(X, Y, tilt, bounds, p, rng)
+            return base + z, eyes
 
 
 def _max_slope(z: np.ndarray, dx: float, dy: float) -> float:

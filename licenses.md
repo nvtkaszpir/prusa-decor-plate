@@ -45,6 +45,7 @@ Status legend: **Public domain** = free of copyright: traditional or mathematica
 | `archimedean` | 10 regular/semi-regular tilings | Antiquity; Kepler 1619 | Public domain | Yes |
 | `cairo`, `floret`, `pentagonal` | classic, equilateral, elongated, dual / floret, flower, snub, kite / prismatic, type1-3, type15 | Pentagonal tilings (Reinhardt 1918; Kershner 1968; Rice 1977; Mann–McLoud–Von Derau 2015) | Public domain (type 15 coordinates taken as geometry only from a [MathWorks blog post](https://blogs.mathworks.com/graphics/2015/08/19/type-15-convex-pentagon/), no code reused) | Yes |
 | `rhombille` | none, top, left, right, sides, tumbling | Rhombille tiling, "Tumbling Blocks" quilt | Public domain | Yes |
+| `hatchcubes` | spin, pillars, planks; `--top` hatched, open, solid | Rhombille tiling with every face hatched by parallel stripes (generic isometric-cube motif) | Public domain motif, Original implementation | Yes |
 | `herringbone`, `bricks` | herringbone, chevron, double, versailles; 0, 45 / running, stack, flemish, english, basketweave | Parquet and masonry bonds | Public domain | Yes (bricks resembles Prusa's existing brick sheet side) |
 | `escher` | square, hex, triangle, glide | Heesch tile types with random edge curves | Original (method in the public domain) | Yes; do not call it "Escher" (risk 2) |
 | `wallpaper` | the 17 groups p1 … p6m | Plane symmetry groups (Fedorov 1891, Pólya 1924) applied to a random motif | Original (maths in the public domain) | Yes |
@@ -67,9 +68,9 @@ Status legend: **Public domain** = free of copyright: traditional or mathematica
 | `waves` | bulge, ripple, sine, zigzag, interference, chirp | Generic sine-wave op-art | Original | Yes, but do not copy a specific artwork (risk 3) |
 | `opart` | bulge_grid, vortex_squares, tunnel, shifted_rows, spheres | Generic op-art and perception figures (café wall, Gregory & Heard 1979) | Original | Yes, but do not copy a specific artwork (risk 3) |
 | `spiral`, `sunburst`, `circles`, `flowfield` | round, square, rings, squares / straight, starburst, pinwheel; center, corners, offset / packing, apollonian, poisson, bubbles, concentric / noise, vortex, dipole, waves | Generic geometry and algorithms | Original | Yes |
-| `topographic`, `woodgrain` | hills, ridges, islands, crater / plank, knots, endgrain, burl | Contours of random synthetic fields (no map data, no wood scans) | Original | Yes |
+| `topographic`, `woodgrain` | hills, ridges, islands, crater / plank, knots, endgrain, burl, knotty | Contours of random synthetic fields (no map data, no wood scans) | Original | Yes |
 | `spaghetti` | woven, tangle, curly, strands | Correlated random walks | Original | Yes |
-| `reaction` | coral, spots, stripes, worms | Gray–Scott model; parameters from the published literature | Original | Yes |
+| `reaction` | coral, spots, stripes, worms, fingerprint, zebra | Gray–Scott model; parameters from the published literature | Original | Yes |
 | `growth`, `lightning` | dla, differential, coral, tree / bolts, lichtenberg, infill, storm | DLA, differential growth, space colonisation, dielectric breakdown model | Original | Yes; do not replicate a specific studio's piece (risk 3) |
 | `animal` | giraffe, leopard, zebra, snake, cheetah, cow, cow_spotted, dalmatian | Natural animal markings (Wikipedia "Holstein Friesian", "Piebald", "Dalmatian") | Original | Yes |
 | `circuit` | traces, bus, radial, chip | Generic PCB routing look | Original | Yes |
@@ -181,6 +182,7 @@ Status legend: **Public domain** = free of copyright: traditional or mathematica
 - Round 9/10 families (`lace`, `bargello`, `blackwork`, `isohedral`, `tatami`, `artnouveau`, `mirrorcurve`) and the new `substitution`, `attractor` and `dragons` variants are implemented from published descriptions only; the fractal-flame variations follow the Draves & Reckase paper, and no GPL flam3 code was used.
 - Round 11 families (`morse`, `resistance_is_futile`, `tiretread`, `jitterdots`, `pondice`, `electronics`, `neurons`) and the new `camo`, `animal`, `automata`, `citymap`, `jigsaw` and `snowflake` variants are implemented from published descriptions only; no code was copied.
 - The `coffeebeans` family (round 13) is an original geometric construction (ellipse, sine crease, dart-throwing and lattice layouts); no code was copied.
+- Round 14 (`hatchcubes`, `woodgrain` knotty, `reaction` fingerprint and zebra) is implemented from public mathematics only (rhombille tiling, windowed stream-function knots, Gray-Scott with sparse seeds or anisotropic diffusion); no code was copied.
 - No other module contains adapted third-party code or third-party copyright notices (all modules checked, including `fieldholes.py`).
 - Documentation site theme: `theme/stylesheets/extra.css` uses the colour values of the [Nord palette](https://www.nordtheme.com) (MIT License, Copyright (c) 2016-present Sven Greb); the stylesheet itself is original. The top-bar logo and `theme/assets/printer-3d-nozzle.svg` favicon are the "printer-3d-nozzle" icon from [Material Design Icons](https://pictogrammers.com/library/mdi/) by Pictogrammers (Pictogrammers Free License, Apache-2.0 based), as bundled with Zensical. `overrides/partials/copyright.html` extends Zensical's default footer partial ([zensical/ui](https://github.com/zensical/ui), MIT License).
 
@@ -211,3 +213,4 @@ Status legend: **Public domain** = free of copyright: traditional or mathematica
 - 2026-12-04, conformance review: more centred compositions (risk 11), hexagram-like and cross-dominant lattices (risk 8), letter-like sprites (risk 16), pinwheel and hooked-meander seeds (risk 14), near-limit material fractions (README "Contest fit").
 - 2026-12-04, conformance fixes: exact vector validation, neck-splitting open_holes, cut-safe SVG.
 - 2026-12-06, round 13: coffeebeans (filled and outline beans; scatter, rows, herringbone, basket layouts).
+- 2026-12-06, round 14: hatchcubes (spin, pillars, planks; hatched, open or solid top); woodgrain +knotty; reaction +fingerprint, zebra.

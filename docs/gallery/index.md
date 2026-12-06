@@ -1,6 +1,6 @@
 # Gallery
 
-121 pattern families, 576 variants. Each card shows a family with its
+122 pattern families, 583 variants. Each card shows a family with its
 default options; open it for every variant, the CLI options and its licence notes.
 Black is stencil material, white is cut out.
 
@@ -251,6 +251,12 @@ Black is stencil material, white is cut out.
     [`harmonograph`](harmonograph.md) · 4 variants
 
     parametric curve lattices: Lissajous, rose, damped harmonograph, superformula, butterfly
+
+-   [![hatchcubes](../images/hatchcubes.png){ loading=lazy }](hatchcubes.md)
+
+    [`hatchcubes`](hatchcubes.md) · 4 variants
+
+    isometric cubes with every face hatched by parallel stripes (spin, pillars, planks); top face hatched, open or solid; each stripe is a disjoint hole
 
 -   [![hatching](../images/hatching.png){ loading=lazy }](hatching.md)
 
@@ -542,9 +548,9 @@ Black is stencil material, white is cut out.
 
 -   [![reaction](../images/reaction.png){ loading=lazy }](reaction.md)
 
-    [`reaction`](reaction.md) · 3 variants
+    [`reaction`](reaction.md) · 5 variants
 
-    Gray-Scott reaction-diffusion (spots, stripes, coral) with island cleanup
+    Gray-Scott reaction-diffusion (spots, stripes, coral, worms, fingerprint, zebra) with island cleanup
 
 -   [![resistance_is_futile](../images/resistance_is_futile.png){ loading=lazy }](resistance_is_futile.md)
 
@@ -728,8 +734,8 @@ Black is stencil material, white is cut out.
 
 -   [![woodgrain](../images/woodgrain.png){ loading=lazy }](woodgrain.md)
 
-    [`woodgrain`](woodgrain.md) · 3 variants
+    [`woodgrain`](woodgrain.md) · 4 variants
 
-    wood grain as dashed white contour bands: plank, knots, end grain, burl
+    wood grain as dashed white contour bands: plank, knots, end grain, burl, knotty (many small eye knots)
 
 </div>

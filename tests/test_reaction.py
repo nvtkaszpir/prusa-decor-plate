@@ -16,11 +16,13 @@ from decor_plate.validate import validate
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
 STYLES = ("spots", "stripes", "coral", "worms")
+NEW_STYLES = ("fingerprint", "zebra")
 
 VARIANTS = [
     *(ReactionParams(**SMALL, style=style) for style in STYLES),
     ReactionParams(**SMALL, style="spots", feature_mm=6.0),
     ReactionParams(**SMALL, style="coral", feature_mm=3.0, seed=2),
+    *(ReactionParams(**SMALL, style=style) for style in NEW_STYLES),
 ]
 
 
@@ -80,7 +82,7 @@ def test_spot_diameter_follows_feature_mm(feature_mm: float) -> None:
     assert 0.8 * feature_mm <= np.median(diameters) <= 1.2 * feature_mm
 
 
-@pytest.mark.parametrize("style", ["stripes", "coral", "worms"])
+@pytest.mark.parametrize("style", ["stripes", "coral", "worms", "fingerprint", "zebra"])
 def test_band_width_follows_feature_mm(style: str) -> None:
     params = ReactionParams(**SMALL, style=style)
     holes = hole_geoms(params)
@@ -163,7 +165,7 @@ def test_infeasible_params_raise(override: dict[str, float], message: str) -> No
         generate(ReactionParams(**{**SMALL, **override}))
 
 
-@pytest.mark.parametrize("style", ["spots", "stripes", "worms"])
+@pytest.mark.parametrize("style", ["spots", "stripes", "worms", "fingerprint", "zebra"])
 def test_small_sheet_style_passes_validation(style: str) -> None:
     pattern = generated(ReactionParams(**SMALL, style=style))
     report = validate(rasterize(pattern, 200), 200, width_mm=SMALL["width_mm"], height_mm=SMALL["height_mm"])
@@ -173,5 +175,36 @@ def test_small_sheet_style_passes_validation(style: str) -> None:
 def test_default_sheet_passes_validation() -> None:
     pattern = generate(ReactionParams())
     assert (pattern.width_mm, pattern.height_mm) == (SHEET_WIDTH_MM, SHEET_HEIGHT_MM)
+    report = validate(rasterize(pattern, 200), 200)
+    assert report.ok, str(report)
+
+
+def outline_segments(params: ReactionParams) -> np.ndarray:
+    """Segment vectors of every hole outline."""
+    return np.concatenate([np.diff(np.asarray(hole), axis=0) for hole in generated(params).holes])
+
+
+def test_zebra_stripes_run_down_the_sheet() -> None:
+    zebra = outline_segments(ReactionParams(**SMALL, style="zebra"))
+    stripes = outline_segments(ReactionParams(**SMALL, style="stripes"))
+    assert abs(zebra[:, 1]).sum() / abs(zebra[:, 0]).sum() > 4
+    assert abs(stripes[:, 1]).sum() / abs(stripes[:, 0]).sum() < 2
+
+
+def test_fingerprint_ridges_are_longer_than_stripes() -> None:
+    fingerprint = shapely.length(hole_geoms(ReactionParams(**SMALL, style="fingerprint"))) / 2
+    stripes = shapely.length(hole_geoms(ReactionParams(**SMALL, style="stripes"))) / 2
+    assert fingerprint.mean() > 1.3 * stripes.mean()
+
+
+def test_fingerprint_fills_the_default_sheet() -> None:
+    params = ReactionParams(style="fingerprint")
+    pattern = generate(params)
+    dpi = 100
+    frame_px = round(params.frame_mm / 25.4 * dpi)
+    white = ~rasterize(pattern, dpi)[frame_px:-frame_px, frame_px:-frame_px]
+    for band in np.array_split(white, 4, axis=0):
+        for tile in np.array_split(band, 4, axis=1):
+            assert 0.3 < tile.mean() < 0.6
     report = validate(rasterize(pattern, 200), 200)
     assert report.ok, str(report)

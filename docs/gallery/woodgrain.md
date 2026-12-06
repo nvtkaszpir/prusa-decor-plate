@@ -1,6 +1,6 @@
 # woodgrain
 
-wood grain as dashed white contour bands: plank, knots, end grain, burl
+wood grain as dashed white contour bands: plank, knots, end grain, burl, knotty (many small eye knots)
 
 ## Usage
 
@@ -12,7 +12,7 @@ uv run decor-plate woodgrain --help
 
 ## Variants
 
-The default options and 3 variants; each variant changes one option, as `decor-plate all --variants` renders them. Black is material, white is cut out.
+The default options and 4 variants; each variant changes one option, as `decor-plate all --variants` renders them. Black is material, white is cut out.
 
 <div class="grid cards" markdown>
 
@@ -31,6 +31,10 @@ The default options and 3 variants; each variant changes one option, as `decor-p
 -   [![woodgrain-burl](../images/woodgrain-burl.png){ loading=lazy }](../images/woodgrain-burl.png)
 
     `woodgrain-burl` · `--cut burl`
+
+-   [![woodgrain-knotty](../images/woodgrain-knotty.png){ loading=lazy }](../images/woodgrain-knotty.png)
+
+    `woodgrain-knotty` · `--cut knotty`
 
 </div>
 

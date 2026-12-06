@@ -1,6 +1,6 @@
 # reaction
 
-Gray-Scott reaction-diffusion (spots, stripes, coral) with island cleanup
+Gray-Scott reaction-diffusion (spots, stripes, coral, worms, fingerprint, zebra) with island cleanup
 
 ## Usage
 
@@ -12,7 +12,7 @@ uv run decor-plate reaction --help
 
 ## Variants
 
-The default options and 3 variants; each variant changes one option, as `decor-plate all --variants` renders them. Black is material, white is cut out.
+The default options and 5 variants; each variant changes one option, as `decor-plate all --variants` renders them. Black is material, white is cut out.
 
 <div class="grid cards" markdown>
 
@@ -31,6 +31,14 @@ The default options and 3 variants; each variant changes one option, as `decor-p
 -   [![reaction-worms](../images/reaction-worms.png){ loading=lazy }](../images/reaction-worms.png)
 
     `reaction-worms` · `--style worms`
+
+-   [![reaction-fingerprint](../images/reaction-fingerprint.png){ loading=lazy }](../images/reaction-fingerprint.png)
+
+    `reaction-fingerprint` · `--style fingerprint`
+
+-   [![reaction-zebra](../images/reaction-zebra.png){ loading=lazy }](../images/reaction-zebra.png)
+
+    `reaction-zebra` · `--style zebra`
 
 </div>
 

@@ -187,3 +187,34 @@ def test_same_seed_is_deterministic_and_seed_changes_layout(cut: str) -> None:
 def test_infeasible_params_raise(override: dict[str, float], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         generate(WoodgrainParams(**{**SMALL, **override}))
+
+
+def test_knotty_cuts_every_pupil_and_lid() -> None:
+    params = WoodgrainParams(cut="knotty", **SMALL)
+    w, h, f = params.width_mm, params.height_mm, params.frame_mm
+    x0, y0, x1, y1 = bounds = inner_bounds(w, h, f)
+    # The same grid as generate(), so the seeded noise draws and hence the knots match.
+    x = np.linspace(x0, x1, round((x1 - x0) / GRID_MM) + 1)
+    y = np.linspace(y0, y1, round((y1 - y0) / GRID_MM) + 1)
+    X, Y = np.meshgrid(x, y)
+    _, eyes = _field(params, X, Y, bounds)
+    assert len(eyes) >= 3 and len(eyes) % 3 == 0  # pupil, upper lid, lower lid per knot
+    white = shapely.union_all(hole_geoms(generate(params)))
+    inner = inner_box(w, h, f)
+    for shape in eyes:
+        cut = shape.intersection(inner)
+        assert white.intersection(cut).area >= 0.9 * cut.area
+
+
+def test_knotty_scatters_many_small_eyes() -> None:
+    def small_round(cut: str) -> int:
+        holes = hole_geoms(generate(WoodgrainParams(cut=cut)))
+        return sum(1 for h in holes if 4 * math.pi * h.area / h.length**2 > 0.6 and h.area < 30)
+
+    assert small_round("knotty") >= 20
+    assert small_round("plank") < 5
+
+
+def test_knotty_grain_still_runs_along_the_sheet() -> None:
+    holes = hole_geoms(generate(WoodgrainParams(cut="knotty", **SMALL)))
+    assert anisotropy(segments(holes)[0]) > 0.7

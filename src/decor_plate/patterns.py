@@ -127,6 +127,7 @@ from decor_plate import (
     digits,
     letters,
     coffeebeans,
+    hatchcubes,
 )
 from decor_plate.spec import Pattern
 
@@ -252,6 +253,7 @@ PATTERNS: dict[str, tuple[type, Callable[[Any], Pattern]]] = {
     "digits": (digits.DigitsParams, digits.generate),
     "letters": (letters.LettersParams, letters.generate),
     "coffeebeans": (coffeebeans.CoffeebeansParams, coffeebeans.generate),
+    "hatchcubes": (hatchcubes.HatchcubesParams, hatchcubes.generate),
 }
 
 DESCRIPTIONS: dict[str, str] = {
@@ -284,7 +286,7 @@ DESCRIPTIONS: dict[str, str] = {
     "circles": "random circle packing or Apollonian gaskets; disjoint circular holes",
     "sunburst": "radial rays from centre, corners or an offset point; black spokes and hub",
     "escher": "interlocking Escher-style tiles from deformed square/hex edges; disjoint tile holes",
-    "reaction": "Gray-Scott reaction-diffusion (spots, stripes, coral) with island cleanup",
+    "reaction": "Gray-Scott reaction-diffusion (spots, stripes, coral, worms, fingerprint, zebra) with island cleanup",
     "growth": "organic growth anchored to the frame: DLA, differential line, radial coral, space-colonisation tree",
     "dither": "picture or gradient dithered (Floyd-Steinberg, Atkinson, Bayer) into separate dots",
     "pentagonal": "other convex pentagonal tilings: prismatic, Reinhardt types 1-3, type 15; disjoint pentagon holes",
@@ -295,7 +297,7 @@ DESCRIPTIONS: dict[str, str] = {
     "lightning": "lightning: DBM bolts, Lichtenberg figure, slicer lightning-infill trees, storm; anchored to the frame",
     "harmonograph": "parametric curve lattices: Lissajous, rose, damped harmonograph, superformula, butterfly",
     "automata": "cellular automata and turmites: rules 30/90/110, Life (soup, frozen board, classic zoo, glider guns), Brian's Brain, maze, Langton's ant, turmites",
-    "woodgrain": "wood grain as dashed white contour bands: plank, knots, end grain, burl",
+    "woodgrain": "wood grain as dashed white contour bands: plank, knots, end grain, burl, knotty (many small eye knots)",
     "wallpaper": "the 17 plane wallpaper groups applied to a seeded random motif",
     "kumiko": "Japanese kumiko lattices: asanoha, kikko, goma, sakura, yae-asanoha",
     "textile": "textile prints: houndstooth, argyle, chevron, gingham, tartan, pinstripe",
@@ -376,4 +378,5 @@ DESCRIPTIONS: dict[str, str] = {
     "digits": "random digits in an original 5x7 dot-matrix font: round dots, rounded blocks or stencil strokes, in a grid, staggered rows or offset columns",
     "letters": "random capital letters in an original 5x7 dot-matrix font (all vowels or all consonants per sheet, so no words): dots, blocks or stencil strokes, in a grid, staggered rows or offset columns",
     "coffeebeans": "coffee beans (two lobes split by an S-shaped crease, or line-art outlines) scattered at random or set in rows, herringbone or basket-weave lattices",
+    "hatchcubes": "isometric cubes with every face hatched by parallel stripes (spin, pillars, planks); top face hatched, open or solid; each stripe is a disjoint hole",
 }
