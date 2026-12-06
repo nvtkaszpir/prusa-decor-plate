@@ -1,6 +1,6 @@
 # Gallery
 
-122 pattern families, 583 variants. Each card shows a family with its
+123 pattern families, 585 variants. Each card shows a family with its
 default options; open it for every variant, the CLI options and its licence notes.
 Black is stencil material, white is cut out.
 
@@ -359,6 +359,12 @@ Black is stencil material, white is cut out.
     [`knit`](knit.md) · 4 variants
 
     knitted fabric: stockinette, rib, seed, garter, cable
+
+-   [![knotwood](../images/knotwood.png){ loading=lazy }](knotwood.md)
+
+    [`knotwood`](knotwood.md) · 2 variants
+
+    knotty plank drawn as black grain lines on white that part around small eye-shaped knots with pupils (glint, solid, none)
 
 -   [![kumiko](../images/kumiko.png){ loading=lazy }](kumiko.md)
 

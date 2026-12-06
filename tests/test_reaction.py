@@ -6,7 +6,7 @@ import shapely
 from scipy import ndimage
 from shapely.geometry import Polygon as ShapelyPolygon
 
-from decor_plate.fieldholes import RASTER_MM
+from decor_plate.fieldholes import RASTER_MM, opening
 from decor_plate.geometry import inner_box
 from decor_plate.reaction import PRESETS, ReactionParams, _bridge_islands, generate
 from decor_plate.render import rasterize
@@ -199,7 +199,7 @@ def test_fingerprint_ridges_are_longer_than_stripes() -> None:
 
 def test_fingerprint_fills_the_default_sheet() -> None:
     params = ReactionParams(style="fingerprint")
-    pattern = generate(params)
+    pattern = generated(params)
     dpi = 100
     frame_px = round(params.frame_mm / 25.4 * dpi)
     white = ~rasterize(pattern, dpi)[frame_px:-frame_px, frame_px:-frame_px]
@@ -208,3 +208,18 @@ def test_fingerprint_fills_the_default_sheet() -> None:
             assert 0.3 < tile.mean() < 0.6
     report = validate(rasterize(pattern, 200), 200)
     assert report.ok, str(report)
+
+
+@pytest.mark.parametrize(
+    "sheet", [{"seed": 0}, {"seed": 3}, *({**SMALL, "seed": seed} for seed in range(6))], ids=str
+)
+def test_fingerprint_has_no_thin_black_bars(sheet: dict[str, float]) -> None:
+    # Natural black bands are about feature_mm wide; a bridge between ridges or a bar splitting a
+    # pinched ridge is only min_feature wide, so an opening 2 mm wide removes it whole.
+    dpi = 100
+    black = rasterize(generated(ReactionParams(style="fingerprint", **sheet)), dpi)
+    thick = opening(black, 1.0 / 25.4 * dpi)
+    assert ndimage.label(thick)[1] == 1
+    bars, count = ndimage.label(black & ~thick)
+    largest_mm2 = ndimage.sum(np.ones_like(bars), bars, range(1, count + 1)).max(initial=0) * (25.4 / dpi) ** 2
+    assert largest_mm2 < 0.5

@@ -10,7 +10,9 @@ upsampled to a fine raster, thresholded at its mid value and cleaned up there, t
 Each preset runs its own step count, just long enough for its pattern to fill the grid and settle.
 The ``fingerprint`` style grows long parallel ridges from a few sparse, jittered seeds (like a
 fingerprint or a Turing labyrinth); ``zebra`` aligns the stripes with y by letting V diffuse faster
-vertically than horizontally (anisotropic diffusion).
+vertically than horizontally (anisotropic diffusion).  Where the fingerprint's ridges close into a
+loop around black, or pinch into a waist too narrow to cut, the ridge is broken there by a
+ridge-wide gap with rounded ends, so it simply stops instead of being crossed by a thin black bar.
 
 The phase that does not percolate becomes white: V spots, stripes and worms are cut out of a U
 background, while the coral's V network is so branched that it is kept as material and the U
@@ -26,9 +28,10 @@ Why the contest rules hold:
   radius >= min_gap / 2 (``open_holes``);
 * separation: pieces one region splits into are kept >= min_feature apart by ``open_holes``;
   a hole closer than min_feature to a larger one (across a black junction) is trimmed back;
-* connectivity: black islands left after the cleanup are bridged to the surrounding black on the
-  raster (any still enclosed after vectorising are cut with the hole, as only exteriors are kept),
-  so the holes are disjoint, simply connected and inside the inner rectangle.
+* connectivity: black islands left after the cleanup are joined to the surrounding black on the
+  raster, by a thin bridge or (``fingerprint``) by breaking the enclosing ridge with a gap, after
+  which the openings run again (any still enclosed after vectorising are cut with the hole, as only
+  exteriors are kept), so the holes are disjoint, simply connected and inside the inner rectangle.
 """
 
 from __future__ import annotations
@@ -42,7 +45,7 @@ import shapely
 from scipy import ndimage
 from shapely.geometry import Polygon as ShapelyPolygon
 
-from decor_plate.fieldholes import RASTER_MM, SEPARATION_MARGIN_MM, bridge, opening, radius_px, regions
+from decor_plate.fieldholes import RASTER_MM, SEPARATION_MARGIN_MM, bridge, join_black, opening, radius_px, regions
 from decor_plate.geometry import fillet_radius, hole_pattern, inner_bounds, inner_box, open_holes
 from decor_plate.spec import (
     FRAME_MM,
@@ -66,15 +69,16 @@ class _Preset(NamedTuple):
     steps: int  # default step count: enough for the pattern to fill the grid and settle
     seed_area: float  # grid cells per initial V seed (sparse, jittered seeds); 0 uses SEED_COVERAGE (dense seeds)
     stretch: float  # V diffusion along y relative to isotropic (1 = isotropic; > 1 aligns stripes with y); must be in (0, 2)
+    breaks: bool  # True: join black islands by breaking the enclosing ridges with gaps; False: by thin bridges
 
 
 PRESETS: dict[str, _Preset] = {
-    "spots": _Preset(0.035, 0.065, True, 0.25, 4.6, 5000, 0.0, 1.0),
-    "stripes": _Preset(0.035, 0.06, True, 0.25, 3.25, 4000, 0.0, 1.0),
-    "coral": _Preset(0.0545, 0.062, False, 0.25, 3.75, 4000, 0.0, 1.0),
-    "worms": _Preset(0.078, 0.061, True, 0.5, 4.6, 6000, 0.0, 1.0),
-    "fingerprint": _Preset(0.029, 0.057, True, 0.25, 3.25, 25000, 12000.0, 1.0),
-    "zebra": _Preset(0.035, 0.06, True, 0.25, 3.25, 8000, 0.0, 1.3),
+    "spots": _Preset(0.035, 0.065, True, 0.25, 4.6, 5000, 0.0, 1.0, False),
+    "stripes": _Preset(0.035, 0.06, True, 0.25, 3.25, 4000, 0.0, 1.0, False),
+    "coral": _Preset(0.0545, 0.062, False, 0.25, 3.75, 4000, 0.0, 1.0, False),
+    "worms": _Preset(0.078, 0.061, True, 0.5, 4.6, 6000, 0.0, 1.0, False),
+    "fingerprint": _Preset(0.029, 0.057, True, 0.25, 3.25, 25000, 12000.0, 1.0, True),
+    "zebra": _Preset(0.035, 0.06, True, 0.25, 3.25, 8000, 0.0, 1.3, False),
 }
 """Lower diffusion forms the same pattern about sqrt(diffusion) as wide in cells, so a coarser and much
 cheaper grid; the worms' rounded ends turn blocky below half of Sims' rates.  Spots fill the grid by
@@ -99,6 +103,20 @@ SEED_CELLS = 3
 
 V_FLOOR = 1e-6
 """Lower bound for V: keeps the decaying background out of float32 subnormals, which are very slow."""
+
+BREAK_WIDTH = 1.0
+"""Black gap cut into a ridge to open a loop, as a fraction of ``feature_mm`` (about one black band)."""
+
+BREAK_ROUNDING = 0.4
+"""Radius that rounds the ridge ends at a break, as a fraction of ``feature_mm`` (about half a ridge)."""
+
+PINCH_WIDTH = 0.55
+"""White narrower than this (fraction of ``feature_mm``) between two wider stretches is a pinched
+ridge; it is cut like a loop instead of being left for the vector stage to split with a thin bar."""
+
+BREAK_ROUNDS = 6
+"""Most break-and-reopen rounds for a breaks preset; the re-opening can (rarely) close a new loop or
+pinch, so the rounds repeat until one changes nothing."""
 
 
 @dataclass(frozen=True)
@@ -246,17 +264,65 @@ def _bridge_islands(white: np.ndarray, radius_px: float) -> None:
         bridge(white, (int(ys[k]), int(xs[k])), (int(to_y[k]), int(to_x[k])), radius_px)
 
 
+def _round_gaps(white: np.ndarray, gaps: np.ndarray, feature_mm: float) -> np.ndarray:
+    """Round the ridge ends next to the freshly cut ``gaps`` with a local opening of ``BREAK_ROUNDING``."""
+    rounding = BREAK_ROUNDING * feature_mm / RASTER_MM
+    near = ndimage.distance_transform_edt(~gaps) <= 2 * rounding
+    return np.where(near, opening(white, rounding), white)
+
+
+def _break_ridges(white: np.ndarray, feature_mm: float) -> np.ndarray:
+    """Open every white loop that encloses black by cutting its ridge where it is narrowest.
+
+    ``join_black`` picks, as a minimum spanning tree, the shortest white necks joining all black
+    components and paints a ``BREAK_WIDTH`` gap across each; an opening near the gaps then rounds
+    the new ridge ends, so each broken ridge ends like any other.
+    """
+    before = white.copy()
+    join_black(white, BREAK_WIDTH * feature_mm / 2 / RASTER_MM)
+    gaps = before & ~white
+    return _round_gaps(white, gaps, feature_mm) if gaps.any() else white
+
+
+def _cut_pinches(white: np.ndarray, feature_mm: float) -> np.ndarray:
+    """Cut every pinched ridge with a ``BREAK_WIDTH`` gap, so no thin black bar ends up splitting it.
+
+    A pinch is a stretch of white that an opening of ``PINCH_WIDTH`` removes while it touches the
+    surviving (wider) white in two separate places, i.e. a narrow waist between two wider parts.
+    """
+    core = opening(white, PINCH_WIDTH * feature_mm / 2 / RASTER_MM)
+    thin, _ = ndimage.label(white & ~core)
+    grown = ndimage.grey_dilation(thin, size=(5, 5))
+    centres = np.zeros_like(white)
+    for label, box in enumerate(ndimage.find_objects(grown), start=1):
+        if box is not None and ndimage.label((grown[box] == label) & core[box])[1] >= 2:
+            ys, xs = np.nonzero(thin[box] == label)
+            centres[round(ys.mean()) + box[0].start, round(xs.mean()) + box[1].start] = True
+    if not centres.any():
+        return white
+    gaps = ndimage.distance_transform_edt(~centres) <= BREAK_WIDTH * feature_mm / 2 / RASTER_MM
+    return _round_gaps(white & ~gaps, gaps & white, feature_mm)
+
+
 def _white_mask(field: np.ndarray, preset: _Preset, pad_px: int, p: ReactionParams) -> np.ndarray:
     """Cleaned white mask of the thresholded field, surrounded by ``pad_px`` of black (the frame).
 
     Openings drop white thinner than min_gap and then black thinner than min_feature; then every
-    black island left is bridged to the rest, so all black is one union of wide-enough disks.
+    black island left is joined to the rest, so all black is one union of wide-enough disks. A
+    breaks preset joins them by breaking the enclosing ridges and cutting pinched ridges, re-opening
+    after each round until a round changes nothing; only if that has not happened after
+    ``BREAK_ROUNDS`` rounds do thin bridges join what is left.
     """
     threshold = (field.min() + field.max()) / 2
     white = np.pad(field > threshold if preset.white_v else field < threshold, pad_px, constant_values=False)
-    feature_px = radius_px(p.min_feature_mm)
-    white = opening(white, radius_px(p.min_gap_mm))
-    white = ~opening(~white, feature_px)
+    gap_px, feature_px = radius_px(p.min_gap_mm), radius_px(p.min_feature_mm)
+    white = ~opening(~opening(white, gap_px), feature_px)
+    if preset.breaks:
+        for _ in range(BREAK_ROUNDS):
+            cut = _cut_pinches(_break_ridges(white.copy(), p.feature_mm), p.feature_mm)
+            if np.array_equal(cut, white):
+                return white
+            white = ~opening(~opening(cut, gap_px), feature_px)
     _bridge_islands(white, feature_px)
     return white
 

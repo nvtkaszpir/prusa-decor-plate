@@ -128,6 +128,7 @@ from decor_plate import (
     letters,
     coffeebeans,
     hatchcubes,
+    knotwood,
 )
 from decor_plate.spec import Pattern
 
@@ -254,6 +255,7 @@ PATTERNS: dict[str, tuple[type, Callable[[Any], Pattern]]] = {
     "letters": (letters.LettersParams, letters.generate),
     "coffeebeans": (coffeebeans.CoffeebeansParams, coffeebeans.generate),
     "hatchcubes": (hatchcubes.HatchcubesParams, hatchcubes.generate),
+    "knotwood": (knotwood.KnotwoodParams, knotwood.generate),
 }
 
 DESCRIPTIONS: dict[str, str] = {
@@ -379,4 +381,5 @@ DESCRIPTIONS: dict[str, str] = {
     "letters": "random capital letters in an original 5x7 dot-matrix font (all vowels or all consonants per sheet, so no words): dots, blocks or stencil strokes, in a grid, staggered rows or offset columns",
     "coffeebeans": "coffee beans (two lobes split by an S-shaped crease, or line-art outlines) scattered at random or set in rows, herringbone or basket-weave lattices",
     "hatchcubes": "isometric cubes with every face hatched by parallel stripes (spin, pillars, planks); top face hatched, open or solid; each stripe is a disjoint hole",
+    "knotwood": "knotty plank drawn as black grain lines on white that part around small eye-shaped knots with pupils (glint, solid, none)",
 }

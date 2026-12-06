@@ -330,6 +330,9 @@ renders each of them, plus one variant per flipped bool option (e.g. `dither-inv
 - **woodgrain** (`--cut` plank, knots, endgrain, burl, knotty) - growth rings as dashed white bands, bridged
   like the topographic contours; `knotty` scatters small eye-shaped knots (a pupil between two lid arcs)
   through the grain.
+- **knotwood** (`--pupil` glint, solid, none; `--knots`, default 27; `--pitch-mm`, default 4) - a hand-drawn
+  knotty plank: black grain lines run edge to edge on white and part around small almond-shaped eyes, each
+  with a pupil resting on one lid; the white between lines and inside the eyes is cut.
 - **spaghetti** (`--style` woven, tangle, curly, strands) - noodles as black strokes rooted in the frame, or
   as white bands broken at every under-crossing.
 - **stringart** (`--style` parabola_corners, cardioid, grid_weave, pegs_tangent, spiral_web) - straight strings

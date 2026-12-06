@@ -50,7 +50,8 @@ def bridge(white: np.ndarray, p: tuple[int, int], q: tuple[int, int], radius_px:
     (py, px), (qy, qx) = p, q
     reach = math.ceil(radius_px)
     y0, x0 = max(0, min(py, qy) - reach), max(0, min(px, qx) - reach)
-    yy, xx = np.ogrid[y0 : max(py, qy) + reach + 1, x0 : max(px, qx) + reach + 1]
+    y1, x1 = min(white.shape[0], max(py, qy) + reach + 1), min(white.shape[1], max(px, qx) + reach + 1)
+    yy, xx = np.ogrid[y0:y1, x0:x1]
     dy, dx = qy - py, qx - px
     t = np.clip(((yy - py) * dy + (xx - px) * dx) / (dy * dy + dx * dx), 0.0, 1.0)
     inside = (yy - py - t * dy) ** 2 + (xx - px - t * dx) ** 2 <= radius_px**2

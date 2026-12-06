@@ -69,6 +69,7 @@ Status legend: **Public domain** = free of copyright: traditional or mathematica
 | `opart` | bulge_grid, vortex_squares, tunnel, shifted_rows, spheres | Generic op-art and perception figures (café wall, Gregory & Heard 1979) | Original | Yes, but do not copy a specific artwork (risk 3) |
 | `spiral`, `sunburst`, `circles`, `flowfield` | round, square, rings, squares / straight, starburst, pinwheel; center, corners, offset / packing, apollonian, poisson, bubbles, concentric / noise, vortex, dipole, waves | Generic geometry and algorithms | Original | Yes |
 | `topographic`, `woodgrain` | hills, ridges, islands, crater / plank, knots, endgrain, burl, knotty | Contours of random synthetic fields (no map data, no wood scans) | Original | Yes |
+| `knotwood` | glint, solid, none | Hand-drawn knotty plank: grain lines parting around eye-shaped knots (generic wood motif, no wood scans) | Original | Yes |
 | `spaghetti` | woven, tangle, curly, strands | Correlated random walks | Original | Yes |
 | `reaction` | coral, spots, stripes, worms, fingerprint, zebra | Gray–Scott model; parameters from the published literature | Original | Yes |
 | `growth`, `lightning` | dla, differential, coral, tree / bolts, lichtenberg, infill, storm | DLA, differential growth, space colonisation, dielectric breakdown model | Original | Yes; do not replicate a specific studio's piece (risk 3) |
@@ -183,6 +184,7 @@ Status legend: **Public domain** = free of copyright: traditional or mathematica
 - Round 11 families (`morse`, `resistance_is_futile`, `tiretread`, `jitterdots`, `pondice`, `electronics`, `neurons`) and the new `camo`, `animal`, `automata`, `citymap`, `jigsaw` and `snowflake` variants are implemented from published descriptions only; no code was copied.
 - The `coffeebeans` family (round 13) is an original geometric construction (ellipse, sine crease, dart-throwing and lattice layouts); no code was copied.
 - Round 14 (`hatchcubes`, `woodgrain` knotty, `reaction` fingerprint and zebra) is implemented from public mathematics only (rhombille tiling, windowed stream-function knots, Gray-Scott with sparse seeds or anisotropic diffusion); no code was copied.
+- Round 15 (`knotwood`) is an original construction (displaced graph lines, lens-shaped eyes, tilted pupil ellipses); no code was copied.
 - No other module contains adapted third-party code or third-party copyright notices (all modules checked, including `fieldholes.py`).
 - Documentation site theme: `theme/stylesheets/extra.css` uses the colour values of the [Nord palette](https://www.nordtheme.com) (MIT License, Copyright (c) 2016-present Sven Greb); the stylesheet itself is original. The top-bar logo and `theme/assets/printer-3d-nozzle.svg` favicon are the "printer-3d-nozzle" icon from [Material Design Icons](https://pictogrammers.com/library/mdi/) by Pictogrammers (Pictogrammers Free License, Apache-2.0 based), as bundled with Zensical. `overrides/partials/copyright.html` extends Zensical's default footer partial ([zensical/ui](https://github.com/zensical/ui), MIT License).
 
@@ -214,3 +216,4 @@ Status legend: **Public domain** = free of copyright: traditional or mathematica
 - 2026-12-04, conformance fixes: exact vector validation, neck-splitting open_holes, cut-safe SVG.
 - 2026-12-06, round 13: coffeebeans (filled and outline beans; scatter, rows, herringbone, basket layouts).
 - 2026-12-06, round 14: hatchcubes (spin, pillars, planks; hatched, open or solid top); woodgrain +knotty; reaction +fingerprint, zebra.
+- 2026-12-07, round 15: knotwood (black grain lines with eye knots; glint, solid or no pupils).
