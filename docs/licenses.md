@@ -141,6 +141,7 @@ Status legend: **Public domain** = free of copyright: traditional or mathematica
 | `pondice` | cracked, impact, frost, bubbles, pancake | Generic pond-ice forms (Wikipedia) | Original | Yes; `impact` may read as cobwebs |
 | `electronics` | schematic, pcb, breadboard, logic; `--symbols`/`--no-symbols` | Generic IEC/ANSI schematic symbols, no text | Original (symbols are standard notation) | Yes |
 | `neurons` | network, pyramidal, purkinje, gyri, connectome | Generic neuroscience references (neuron morphology, cortical folding) | Original | Yes |
+| `coffeebeans` | scatter, rows, herringbone, basket; `--bean` filled, outline | Generic coffee bean: an ellipse split by an S-shaped crease (Wikipedia "Coffee bean"), scattered by random sequential adsorption or set on plain lattices | Original | Yes; generic bean only, do not pair it with a coffee brand's name or logo (rule 5.2) |
 
 ## Risks worth knowing
 
@@ -179,6 +180,7 @@ Status legend: **Public domain** = free of copyright: traditional or mathematica
 - Round 7/8 families (`spidron`, `cosmati`, `substitution`, `roman`, `kuniform`, `polyform`, `girih`) are implemented from published papers, catalogues and mosaic photographs (Tilings Encyclopedia, Bridges Archive, Wikimedia Commons, The Poly Pages); no code was copied.
 - Round 9/10 families (`lace`, `bargello`, `blackwork`, `isohedral`, `tatami`, `artnouveau`, `mirrorcurve`) and the new `substitution`, `attractor` and `dragons` variants are implemented from published descriptions only; the fractal-flame variations follow the Draves & Reckase paper, and no GPL flam3 code was used.
 - Round 11 families (`morse`, `resistance_is_futile`, `tiretread`, `jitterdots`, `pondice`, `electronics`, `neurons`) and the new `camo`, `animal`, `automata`, `citymap`, `jigsaw` and `snowflake` variants are implemented from published descriptions only; no code was copied.
+- The `coffeebeans` family (round 13) is an original geometric construction (ellipse, sine crease, dart-throwing and lattice layouts); no code was copied.
 - No other module contains adapted third-party code or third-party copyright notices (all modules checked, including `fieldholes.py`).
 - Documentation site theme: `theme/stylesheets/extra.css` uses the colour values of the [Nord palette](https://www.nordtheme.com) (MIT License, Copyright (c) 2016-present Sven Greb); the stylesheet itself is original. The top-bar logo and `theme/assets/printer-3d-nozzle.svg` favicon are the "printer-3d-nozzle" icon from [Material Design Icons](https://pictogrammers.com/library/mdi/) by Pictogrammers (Pictogrammers Free License, Apache-2.0 based), as bundled with Zensical. `overrides/partials/copyright.html` extends Zensical's default footer partial ([zensical/ui](https://github.com/zensical/ui), MIT License).
 
@@ -208,3 +210,4 @@ Status legend: **Public domain** = free of copyright: traditional or mathematica
 - 2026-12-04, round 12: digits, letters (original 5x7 dot-matrix font, stencil bridges for counters).
 - 2026-12-04, conformance review: more centred compositions (risk 11), hexagram-like and cross-dominant lattices (risk 8), letter-like sprites (risk 16), pinwheel and hooked-meander seeds (risk 14), near-limit material fractions (README "Contest fit").
 - 2026-12-04, conformance fixes: exact vector validation, neck-splitting open_holes, cut-safe SVG.
+- 2026-12-06, round 13: coffeebeans (filled and outline beans; scatter, rows, herringbone, basket layouts).

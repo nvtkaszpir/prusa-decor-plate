@@ -1,6 +1,6 @@
 # Gallery
 
-120 pattern families, 572 variants. Each card shows a family with its
+121 pattern families, 576 variants. Each card shows a family with its
 default options; open it for every variant, the CLI options and its licence notes.
 Black is stencil material, white is cut out.
 
@@ -143,6 +143,12 @@ Black is stencil material, white is cut out.
     [`citymap`](citymap.md) · 9 variants
 
     abstract city maps with black streets: grid, radial hubs, medieval, suburban, canal rings, Eixample chamfered grid, diagonal avenues, organic old town, highway cloverleafs, blocks with parks
+
+-   [![coffeebeans](../images/coffeebeans.png){ loading=lazy }](coffeebeans.md)
+
+    [`coffeebeans`](coffeebeans.md) · 4 variants
+
+    coffee beans (two lobes split by an S-shaped crease, or line-art outlines) scattered at random or set in rows, herringbone or basket-weave lattices
 
 -   [![cosmati](../images/cosmati.png){ loading=lazy }](cosmati.md)
 

@@ -126,6 +126,7 @@ from decor_plate import (
     electronics,
     digits,
     letters,
+    coffeebeans,
 )
 from decor_plate.spec import Pattern
 
@@ -250,6 +251,7 @@ PATTERNS: dict[str, tuple[type, Callable[[Any], Pattern]]] = {
     "electronics": (electronics.ElectronicsParams, electronics.generate),
     "digits": (digits.DigitsParams, digits.generate),
     "letters": (letters.LettersParams, letters.generate),
+    "coffeebeans": (coffeebeans.CoffeebeansParams, coffeebeans.generate),
 }
 
 DESCRIPTIONS: dict[str, str] = {
@@ -373,4 +375,5 @@ DESCRIPTIONS: dict[str, str] = {
     "electronics": "electronics drawings with or without symbols: schematic wire grid, PCB traces/vias/footprints, breadboard with jumpers and parts, logic gates",
     "digits": "random digits in an original 5x7 dot-matrix font: round dots, rounded blocks or stencil strokes, in a grid, staggered rows or offset columns",
     "letters": "random capital letters in an original 5x7 dot-matrix font (all vowels or all consonants per sheet, so no words): dots, blocks or stencil strokes, in a grid, staggered rows or offset columns",
+    "coffeebeans": "coffee beans (two lobes split by an S-shaped crease, or line-art outlines) scattered at random or set in rows, herringbone or basket-weave lattices",
 }

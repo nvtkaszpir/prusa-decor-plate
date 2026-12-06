@@ -21,7 +21,7 @@ In every image, **black is stencil material** (including the frame) and **white 
 
 ## Contents
 
-- [Gallery](gallery/index.md): 120 pattern families and 572 variants, 692 images in total.
+- [Gallery](gallery/index.md): 121 pattern families and 576 variants, 697 images in total.
 - [Constraints](constraints.md): why the contest rules are what they are.
 - [Print test](print-test.md): testing a pattern on the bottom of a 3D print with an office printer.
 - [Licenses](licenses.md): origin and contest eligibility of every pattern family.

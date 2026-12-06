@@ -427,6 +427,9 @@ renders each of them, plus one variant per flipped bool option (e.g. `dither-inv
   `letters` uses only vowels or only consonants per sheet, so no words form.
 - **resistance_is_futile** (`--style` cube_hull, conduits, alcoves, grid_nodes, vents) - generic sci-fi
   greebles on guillotine-partitioned panels; each panel's slots are disjoint holes inset from its border.
+- **coffeebeans** (`--layout` scatter, rows, herringbone, basket; `--bean` filled, outline; `--size-mm`,
+  default 18) - coffee beans: two white lobes split by a black S-shaped crease, or line-art beans of two
+  bridged arcs and a crease slot; beans keep `--gap-mm` (default 2.4) of material between them.
 
 Not possible under the rules:
 
