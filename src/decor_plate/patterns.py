@@ -129,6 +129,17 @@ from decor_plate import (
     coffeebeans,
     hatchcubes,
     knotwood,
+    granite,
+    concrete,
+    rock,
+    drops,
+    waterflow,
+    ocean,
+    greatwave,
+    mountains,
+    volcano,
+    forest,
+    causeway,
 )
 from decor_plate.spec import Pattern
 
@@ -256,6 +267,17 @@ PATTERNS: dict[str, tuple[type, Callable[[Any], Pattern]]] = {
     "coffeebeans": (coffeebeans.CoffeebeansParams, coffeebeans.generate),
     "hatchcubes": (hatchcubes.HatchcubesParams, hatchcubes.generate),
     "knotwood": (knotwood.KnotwoodParams, knotwood.generate),
+    "granite": (granite.GraniteParams, granite.generate),
+    "concrete": (concrete.ConcreteParams, concrete.generate),
+    "rock": (rock.RockParams, rock.generate),
+    "drops": (drops.DropsParams, drops.generate),
+    "waterflow": (waterflow.WaterflowParams, waterflow.generate),
+    "ocean": (ocean.OceanParams, ocean.generate),
+    "greatwave": (greatwave.GreatwaveParams, greatwave.generate),
+    "mountains": (mountains.MountainsParams, mountains.generate),
+    "volcano": (volcano.VolcanoParams, volcano.generate),
+    "forest": (forest.ForestParams, forest.generate),
+    "causeway": (causeway.CausewayParams, causeway.generate),
 }
 
 DESCRIPTIONS: dict[str, str] = {
@@ -382,4 +404,15 @@ DESCRIPTIONS: dict[str, str] = {
     "coffeebeans": "coffee beans (two lobes split by an S-shaped crease, or line-art outlines) scattered at random or set in rows, herringbone or basket-weave lattices",
     "hatchcubes": "isometric cubes with every face hatched by parallel stripes (spin, pillars, planks); top face hatched, open or solid; each stripe is a disjoint hole",
     "knotwood": "knotty plank drawn as black grain lines on white that part around small eye-shaped knots with pupils (glint, solid, none)",
+    "granite": "polished igneous rock slabs (granite, porphyry, graphic, diorite): angular light grains, feldspar laths, runic quartz domains or salt-and-pepper speckle with black mafic clusters",
+    "concrete": "concrete surfaces as packed white holes in black paste: polished (graded angular aggregate + air voids), exposed (tight rounded pebbles), aerated (power-law foam bubbles), cracked (aggregate with a dashed shrinkage-crack network)",
+    "rock": "hard rocks: breccia (angular cracked clasts), travertine (layered flat pores), marble (forked dashed veins), gneiss (folded bands around augen), vesicular (flow-stretched gas bubbles)",
+    "drops": "water drops: condensation (breath figure), window (running drops with dashed trails), teardrops, rainfall (slanted streaks in curtains with splash crowns), puddle (dashed ripple rings interrupting each other)",
+    "waterflow": "flowing water: stream lines around boulders with spiral eddies, von Karman vortex street, braided river, meanders with oxbows and scroll bars, floodplain scars, waterfall with spray",
+    "ocean": "sea waves: perspective swell crescents, Hokusai curling breakers with claws, sunlit glitter path, ship Kelvin wake, surf fronts with foam lace",
+    "greatwave": "rendition of Hokusai's Great Wave off Kanagawa: curling crest with hooked foam claws, snow-capped Fuji under the arch, three boats with rowers, falling spray (full, wave close-up, lineart)",
+    "mountains": "mountains and snowed peaks: alpine range with snow caps above a lake, sumi-e layered ridges, tiled peak icons, aerial massif with glaciers and rivers, hachure relief map",
+    "volcano": "volcanic scenes in white strokes: erupting stratovolcano with ash plume and lava bombs, night fire fountain, caldera lake from above, ropy pahoehoe lava, cinder-cone field in a lava stream",
+    "forest": "bird's-eye forest: packed tree crowns with black creases (mixed woodland with clearings, conifer stars, deciduous lobed crowns, plantation rows with a track, river with meadows)",
+    "causeway": "Giant's Causeway basalt columns: mostly hexagonal tops with cracks and dishes, oblique stepping stones, the Organ cliff, the causeway running into the sea",
 }

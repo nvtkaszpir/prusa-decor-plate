@@ -1,6 +1,6 @@
 # Gallery
 
-123 pattern families, 585 variants. Each card shows a family with its
+134 pattern families, 624 variants. Each card shows a family with its
 default options; open it for every variant, the CLI options and its licence notes.
 Black is stencil material, white is cut out.
 
@@ -102,6 +102,12 @@ Black is stencil material, white is cut out.
 
     carbon-fiber plain/twill weave; bars meet perpendicular neighbours
 
+-   [![causeway](../images/causeway.png){ loading=lazy }](causeway.md)
+
+    [`causeway`](causeway.md) · 3 variants
+
+    Giant's Causeway basalt columns: mostly hexagonal tops with cracks and dishes, oblique stepping stones, the Organ cliff, the causeway running into the sea
+
 -   [![caustics](../images/caustics.png){ loading=lazy }](caustics.md)
 
     [`caustics`](caustics.md) · 3 variants
@@ -150,6 +156,12 @@ Black is stencil material, white is cut out.
 
     coffee beans (two lobes split by an S-shaped crease, or line-art outlines) scattered at random or set in rows, herringbone or basket-weave lattices
 
+-   [![concrete](../images/concrete.png){ loading=lazy }](concrete.md)
+
+    [`concrete`](concrete.md) · 3 variants
+
+    concrete surfaces as packed white holes in black paste: polished (graded angular aggregate + air voids), exposed (tight rounded pebbles), aerated (power-law foam bubbles), cracked (aggregate with a dashed shrinkage-crack network)
+
 -   [![cosmati](../images/cosmati.png){ loading=lazy }](cosmati.md)
 
     [`cosmati`](cosmati.md) · 4 variants
@@ -179,6 +191,12 @@ Black is stencil material, white is cut out.
     [`dragons`](dragons.md) · 7 variants
 
     dragon fractal tiles (Riddle): twindragon (+ boundary), terdragon, fudgeflake, golden dragon, Levy tapestry, Gosper islands and clusters
+
+-   [![drops](../images/drops.png){ loading=lazy }](drops.md)
+
+    [`drops`](drops.md) · 4 variants
+
+    water drops: condensation (breath figure), window (running drops with dashed trails), teardrops, rainfall (slanted streaks in curtains with splash crowns), puddle (dashed ripple rings interrupting each other)
 
 -   [![electronics](../images/electronics.png){ loading=lazy }](electronics.md)
 
@@ -216,6 +234,12 @@ Black is stencil material, white is cut out.
 
     evenly spaced streamlines of a noise flow field as white bands
 
+-   [![forest](../images/forest.png){ loading=lazy }](forest.md)
+
+    [`forest`](forest.md) · 4 variants
+
+    bird's-eye forest: packed tree crowns with black creases (mixed woodland with clearings, conifer stars, deciduous lobed crowns, plantation rows with a track, river with meadows)
+
 -   [![fractal](../images/fractal.png){ loading=lazy }](fractal.md)
 
     [`fractal`](fractal.md) · 9 variants
@@ -227,6 +251,18 @@ Black is stencil material, white is cut out.
     [`girih`](girih.md) · 4 variants
 
     girih tile strapwork (Lu & Steinhardt): periodic decagons, hexagon-bowtie, pentagon-rhombus, quasiperiodic decagon layouts
+
+-   [![granite](../images/granite.png){ loading=lazy }](granite.md)
+
+    [`granite`](granite.md) · 3 variants
+
+    polished igneous rock slabs (granite, porphyry, graphic, diorite): angular light grains, feldspar laths, runic quartz domains or salt-and-pepper speckle with black mafic clusters
+
+-   [![greatwave](../images/greatwave.png){ loading=lazy }](greatwave.md)
+
+    [`greatwave`](greatwave.md) · 2 variants
+
+    rendition of Hokusai's Great Wave off Kanagawa: curling crest with hooked foam claws, snow-capped Fuji under the arch, three boats with rowers, falling spray (full, wave close-up, lineart)
 
 -   [![growth](../images/growth.png){ loading=lazy }](growth.md)
 
@@ -462,6 +498,12 @@ Black is stencil material, white is cut out.
 
     International Morse code of a custom text (default ORIGINAL PRUSA) in rows, boustrophedon, columns, a spiral or staggered rows
 
+-   [![mountains](../images/mountains.png){ loading=lazy }](mountains.md)
+
+    [`mountains`](mountains.md) · 4 variants
+
+    mountains and snowed peaks: alpine range with snow caps above a lake, sumi-e layered ridges, tiled peak icons, aerial massif with glaciers and rivers, hachure relief map
+
 -   [![neurons](../images/neurons.png){ loading=lazy }](neurons.md)
 
     [`neurons`](neurons.md) · 4 variants
@@ -473,6 +515,12 @@ Black is stencil material, white is cut out.
     [`numbers`](numbers.md) · 4 variants
 
     number patterns: Ulam and Sacks prime spirals, sunflower phyllotaxis, Ford circles, Pascal mod n
+
+-   [![ocean](../images/ocean.png){ loading=lazy }](ocean.md)
+
+    [`ocean`](ocean.md) · 4 variants
+
+    sea waves: perspective swell crescents, Hokusai curling breakers with claws, sunlit glitter path, ship Kelvin wake, surf fronts with foam lace
 
 -   [![opart](../images/opart.png){ loading=lazy }](opart.md)
 
@@ -569,6 +617,12 @@ Black is stencil material, white is cut out.
     [`rhombille`](rhombille.md) · 5 variants
 
     tumbling blocks 3D cube illusion; disjoint rhomb holes, optional solid shaded face
+
+-   [![rock](../images/rock.png){ loading=lazy }](rock.md)
+
+    [`rock`](rock.md) · 4 variants
+
+    hard rocks: breccia (angular cracked clasts), travertine (layered flat pores), marble (forked dashed veins), gneiss (folded bands around augen), vesicular (flow-stretched gas bubbles)
 
 -   [![roman](../images/roman.png){ loading=lazy }](roman.md)
 
@@ -708,6 +762,12 @@ Black is stencil material, white is cut out.
 
     leaf venation (Runions 2005): open, closed veins, leaves, ginkgo fans, fern fronds
 
+-   [![volcano](../images/volcano.png){ loading=lazy }](volcano.md)
+
+    [`volcano`](volcano.md) · 4 variants
+
+    volcanic scenes in white strokes: erupting stratovolcano with ash plume and lava bombs, night fire fountain, caldera lake from above, ropy pahoehoe lava, cinder-cone field in a lava stream
+
 -   [![voronoi](../images/voronoi.png){ loading=lazy }](voronoi.md)
 
     [`voronoi`](voronoi.md) · 3 variants
@@ -719,6 +779,12 @@ Black is stencil material, white is cut out.
     [`wallpaper`](wallpaper.md) · 16 variants
 
     the 17 plane wallpaper groups applied to a seeded random motif
+
+-   [![waterflow](../images/waterflow.png){ loading=lazy }](waterflow.md)
+
+    [`waterflow`](waterflow.md) · 4 variants
+
+    flowing water: stream lines around boulders with spiral eddies, von Karman vortex street, braided river, meanders with oxbows and scroll bars, floodplain scars, waterfall with spray
 
 -   [![waves](../images/waves.png){ loading=lazy }](waves.md)
 

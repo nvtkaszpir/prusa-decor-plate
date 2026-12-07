@@ -375,7 +375,7 @@ def _clip(poly: np.ndarray, normal: np.ndarray, offset: float) -> np.ndarray:
     return np.array(out).reshape(-1, 2)
 
 
-def _power_cells(
+def power_cells(
     centres: np.ndarray, radii: np.ndarray, bounds: tuple[float, float, float, float]
 ) -> list[tuple[int, ShapelyPolygon]]:
     """``(disc index, power cell)`` within ``bounds``; neighbours come from the lower hull of the lifted centres."""
@@ -410,7 +410,7 @@ def _packed_cells(
     x0, y0, x1, y1 = inner.bounds
     centres, radii = _pack_discs((x0 - rmax, y0 - rmax, x1 + rmax, y1 + rmax), rmin, rmax, rng)
     reach = 4 * rmax
-    return _power_cells(centres, radii, (x0 - reach, y0 - reach, x1 + reach, y1 + reach)), radii
+    return power_cells(centres, radii, (x0 - reach, y0 - reach, x1 + reach, y1 + reach)), radii
 
 
 def _rubble(p: StonewallParams, inner: ShapelyPolygon, rng: np.random.Generator) -> list[BaseGeometry]:

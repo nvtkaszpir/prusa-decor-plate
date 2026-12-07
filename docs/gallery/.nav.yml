@@ -16,6 +16,7 @@ nav:
   - camo.md
   - caning.md
   - carbon.md
+  - causeway.md
   - caustics.md
   - celtic.md
   - chainmail.md
@@ -24,19 +25,24 @@ nav:
   - circuit.md
   - citymap.md
   - coffeebeans.md
+  - concrete.md
   - cosmati.md
   - curves.md
   - digits.md
   - dither.md
   - dragons.md
+  - drops.md
   - electronics.md
   - escher.md
   - farmland.md
   - fence.md
   - floret.md
   - flowfield.md
+  - forest.md
   - fractal.md
   - girih.md
+  - granite.md
+  - greatwave.md
   - growth.md
   - guilloche.md
   - halftone.md
@@ -76,8 +82,10 @@ nav:
   - moire.md
   - monotile.md
   - morse.md
+  - mountains.md
   - neurons.md
   - numbers.md
+  - ocean.md
   - opart.md
   - paisley.md
   - penrose.md
@@ -94,6 +102,7 @@ nav:
   - reaction.md
   - resistance_is_futile.md
   - rhombille.md
+  - rock.md
   - roman.md
   - sashiko.md
   - scales.md
@@ -117,8 +126,10 @@ nav:
   - trellis.md
   - truchet.md
   - venation.md
+  - volcano.md
   - voronoi.md
   - wallpaper.md
+  - waterflow.md
   - waves.md
   - weavedraft.md
   - wfc.md

@@ -333,6 +333,61 @@ renders each of them, plus one variant per flipped bool option (e.g. `dither-inv
 - **knotwood** (`--pupil` glint, solid, none; `--knots`, default 27; `--pitch-mm`, default 4) - a hand-drawn
   knotty plank: black grain lines run edge to edge on white and part around small almond-shaped eyes, each
   with a pupil resting on one lid; the white between lines and inside the eyes is cut.
+- **granite** (`--rock` granite, porphyry, graphic, diorite; `--grain-mm`, default 5; `--line-mm`, default 1.5) -
+  polished crystalline rock slabs: `granite` is a mosaic of angular graded grains with black mafic clusters,
+  `porphyry` scatters rectangular feldspar laths (some twinned) in a speckled groundmass, `graphic` aligns
+  runic quartz wedges within a few large crystal domains, `diorite` is dense salt-and-pepper speckle.
+- **concrete** (`--finish` polished, exposed, aerated, cracked; `--aggregate-mm`, 0 = finish default;
+  `--paste-mm`, default 1.5) - concrete surfaces: `polished` cuts through graded crushed-stone aggregate (a few
+  large angular stones, more medium ones, lots of sand grains, a sprinkle of air voids), `exposed` packs rounded
+  river pebbles tightly, `aerated` packs round foam bubbles with a power-law size spread, and `cracked` crosses a
+  lighter aggregate with meandering shrinkage cracks drawn as dashed bands (`--crack-mm`, `--bridge-mm`,
+  `--crack-cell-mm`).
+- **rock** (`--kind` breccia, travertine, marble, gneiss, vesicular; `--scale-mm`, default 20; `--line-mm`, default
+  1.6; `--band-mm`, default 1.8) - hard rock textures: `breccia` packs sharp angular clasts, some cracked into
+  fitting fragments, with chips in a black matrix; `travertine` lays flat lens-shaped pores in wavy, unevenly
+  porous layers; `marble` grows meandering crack-like veins that fork into splinters, dashed by black bridges;
+  `gneiss` folds dashed bands of varying width around lens-shaped augen holes; `vesicular` scatters gas bubbles
+  of mixed sizes stretched along a curving flow, denser in some zones.
+- **drops** (`--style` condensation, window, teardrops, rainfall, puddle; `--size-mm`, default 0 = per style; `--gap-mm`,
+  default 1.5; `--slant-deg`, default 15) - water drops as disjoint holes: a breath figure of lumpy merged and tiny
+  droplets, rain running down a window leaving trails that break into dashes and beads, leaning teardrops, slanted rain
+  streaks in curtains over a water line with splash crowns, or rain on a puddle as dashed ripple rings whose sets stop
+  at the line where their wave fronts meet.
+- **waterflow** (`--flow` stream, karman, braided, meander, waterfall; `--pitch-mm`, default 5; `--size-mm`, default per
+  flow) - flowing water: flow lines part around black boulders with spiral wake eddies, alternating spiral vortices
+  of a von Karman street, braided channels around lens-shaped gravel bars, meandering rivers with oxbow lakes,
+  point-bar scroll lines and abandoned-channel scars across the floodplain, or a waterfall curtain breaking into
+  droplets and foam.
+- **ocean** (`--sea` swell, curl, glitter, wake, surf; `--scale-mm`, default 0 = per-sea size; `--stroke-mm`, default 2) -
+  sea waves as white strokes: `swell` rows of tapered crescent crests shrinking towards the horizon, `curl`
+  Hokusai-style breakers curling into spirals with dashed inner bands and hooked foam claws, `glitter` short glints
+  crowding a sun path, `wake` a ship's Kelvin wake (19.47 degree wedge, transverse and divergent crests, centre-line
+  wash) in hatched calm water, `surf` swash fronts each trailing a band of lacy reticulated foam.
+- **greatwave** (`--scene` full, wave, lineart; `--stroke-mm`, default 2; `--line-mm`, default 1.5) - a parametric
+  rendition of Hokusai's "The Great Wave off Kanagawa": the great wave curls over with hooked foam claws and
+  parallel streak bands, snow-capped Mount Fuji sits under the arch, three oshiokuri boats carry rowers, a
+  Fuji-shaped foreground wave, falling spray and a cloud band over a hatched sky; `wave` is a close-up of the
+  crest, `lineart` draws the whole print as white outline strokes.
+- **mountains** (`--view` snowcap, range, peaks, aerial, hachure; `--scale-mm`, default per view; `--snow`, default
+  0.45) - mountains: a jagged alpine range with snow caps and gully snowfields above a lake, receding sumi-e ridges
+  under a sun, staggered peak icons with zigzag snow lines, a massif from above (downslope hatching, ice cap with
+  crevasses, rivers) and a hachure relief map.
+- **volcano** (`--scene` eruption, fountain, caldera, lava, field; `--scale-mm`, default 0 = fit the sheet;
+  `--stroke-mm`, default 2) - volcanic scenes drawn as white strokes: a stratovolcano erupting a cauliflower
+  ash plume and lava bombs over the sea, a night fire fountain of dashed bomb trajectories, a caldera lake with
+  an island cone and radial gullies seen from above, overlapping ropy pahoehoe toes with glowing cracks, and a
+  field of lit cinder cones (some breached, spilling lava tongues) in a lava stream.
+- **forest** (`--canopy` mixed, conifer, deciduous, plantation, river; `--crown-mm`, default 16; `--gap-mm`,
+  default 1.5) - a forest seen from the air: white tree crowns packed on the black forest floor, larger trees
+  first and each crown trimmed back from its neighbours; conifers are stars of branch tips, broadleaf crowns rings
+  of lobes, both with black creases opening onto the floor; `mixed` adds clearings, `plantation` plants young
+  spruces in rotated rows crossed by a track (`--track-mm`, default 6) and `river` winds a river (`--river-mm`,
+  default 14) past meadows.
+- **causeway** (`--view` tops, steps, organ, shore; `--column-mm`, default 24; `--detail`, default 0.3) - the Giant's
+  Causeway basalt columns: `tops` shows an irregular, mostly hexagonal tiling of column tops (some with a curved crack or
+  a dish), `steps` shows columns at different heights with hatched sides, `organ` shows the cliff's tall columns under a
+  curving upper layer, `shore` shows the columns stepping down into the sea under dashed wave crests.
 - **spaghetti** (`--style` woven, tangle, curly, strands) - noodles as black strokes rooted in the frame, or
   as white bands broken at every under-crossing.
 - **stringart** (`--style` parabola_corners, cardioid, grid_weave, pegs_tangent, spiral_web) - straight strings
