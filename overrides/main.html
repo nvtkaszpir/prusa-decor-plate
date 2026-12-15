@@ -1,0 +1,9 @@
+{#-
+  Printables app ownership proof (https://www.printables.com/app/B1RzwZE): Printables re-checks this tag daily
+  in the HTML served at site_url, so it must stay in every build.
+-#}
+{% extends "base.html" %}
+
+{% block extrahead %}
+  <meta name="printables:app" content="https://www.printables.com/app/B1RzwZE">
+{% endblock %}
