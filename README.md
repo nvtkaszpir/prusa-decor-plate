@@ -254,8 +254,10 @@ renders each of them, plus one variant per flipped bool option (e.g. `dither-inv
 ### Fractals & IFS
 
 - **fractal** (`--kind` carpet, triangle, vicsek, cantor, tsquare, hexaflake, pentaflake, sierpinski_pentagon,
-  koch, htree) - depth-limited fractals, auto-tiled by default (`--repeat 0`). The depth is capped so the
-  smallest feature stays >= 1.5 mm, and holes are inset so touching corners keep material bridges.
+  koch, koch_lattice, htree) - depth-limited fractals, auto-tiled by default (`--repeat 0`). The depth is capped
+  so the smallest feature stays >= 1.5 mm, and holes are inset so touching corners keep material bridges.
+  `koch_lattice` draws the outlines of the tip-to-tip Koch snowflakes as one black stroke network, cutting out
+  both the snowflakes and the smaller snowflake-shaped gaps between them (the two-size Koch tiling).
 - **ifstrees** (`--tree` pythagoras, binary_60, binary_120, golden_144, pentadendrite, pentigree) - branching
   IFS fractals tiled in rows; the branches are one stroke network and the white between them is opened into
   disjoint holes.

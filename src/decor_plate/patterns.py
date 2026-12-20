@@ -314,7 +314,7 @@ DESCRIPTIONS: dict[str, str] = {
     "growth": "organic growth anchored to the frame: DLA, differential line, radial coral, space-colonisation tree",
     "dither": "picture or gradient dithered (Floyd-Steinberg, Atkinson, Bayer) into separate dots",
     "pentagonal": "other convex pentagonal tilings: prismatic, Reinhardt types 1-3, type 15; disjoint pentagon holes",
-    "fractal": "depth-limited fractals: Sierpinski carpet/triangle/pentagon, Vicsek, Cantor dust, T-square, hexaflake, pentaflake, Koch tiling, H-tree",
+    "fractal": "depth-limited fractals: Sierpinski carpet/triangle/pentagon, Vicsek, Cantor dust, T-square, hexaflake, pentaflake, Koch tiling, Koch snowflake lattice, H-tree",
     "infillcurve": "slicer curve infills: concentric (connected), Archimedean chords, octagram spiral, Hilbert curve",
     "infill3d": "3D slicer infills as layer slices: gyroid, cubic family, octet, TPMS, 3D honeycomb, lateral",
     "infill2d": "2D slicer infills: rectilinear, zig-zag family, line, grid, triangles, tri-hexagon, stars, honeycomb, ...",

@@ -1,6 +1,6 @@
 # Gallery
 
-134 pattern families, 624 variants. Each card shows a family with its
+134 pattern families, 625 variants. Each card shows a family with its
 default options; open it for every variant, the CLI options and its licence notes.
 Black is stencil material, white is cut out.
 
@@ -242,9 +242,9 @@ Black is stencil material, white is cut out.
 
 -   [![fractal](../images/fractal.png){ loading=lazy }](fractal.md)
 
-    [`fractal`](fractal.md) · 9 variants
+    [`fractal`](fractal.md) · 10 variants
 
-    depth-limited fractals: Sierpinski carpet/triangle/pentagon, Vicsek, Cantor dust, T-square, hexaflake, pentaflake, Koch tiling, H-tree
+    depth-limited fractals: Sierpinski carpet/triangle/pentagon, Vicsek, Cantor dust, T-square, hexaflake, pentaflake, Koch tiling, Koch snowflake lattice, H-tree
 
 -   [![girih](../images/girih.png){ loading=lazy }](girih.md)
 

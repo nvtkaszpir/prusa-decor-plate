@@ -1,5 +1,5 @@
 """Depth-limited fractals cut as white holes: Sierpinski carpet, triangle and pentagon, Vicsek cross,
-Cantor dust, T-square, hexaflake, pentaflake, Koch snowflake tiling and H-tree.
+Cantor dust, T-square, hexaflake, pentaflake, Koch snowflake tiling, Koch snowflake lattice and H-tree.
 
 Variants after https://en.wikipedia.org/wiki/List_of_fractals_by_Hausdorff_dimension.
 
@@ -39,8 +39,16 @@ The H-tree is a black stroke network instead: an H whose four tips are the centr
 the motif quadrants, every stroke ``line_mm`` wide. The corner leaves extend their bars sideways
 to the motif edge, chaining every row of trees to the frame; the white complement is opened.
 
+The Koch snowflake lattice (``koch_lattice``) is a stroke network too: the outlines of the same
+tip-to-tip snowflakes, ``line_mm`` wide with round joins, so the snowflakes and the gaps between them
+(the small snowflakes of the two-size Koch tiling) are both cut out. Insetting the gaps as cells
+instead would mitre the 60 degree snowflake tips into spikes thinner than the minimum feature.
+
 ``depth = 0`` picks the deepest level whose smallest removed cell (for the H-tree: the gap between
-the closest parallel strokes) still holds a hole after the inset and opening.
+the closest parallel strokes) still holds a hole after the inset and opening. The last Koch lattice
+bumps open into their snowflake, so only their 60 degree tip is rounded by the opening: a bump of
+inradius ``r`` keeps a hole reaching ``3 (r - line_mm / 2) - radius`` into it, which allows smaller,
+denser snowflakes than a closed cell would.
 """
 
 from __future__ import annotations
@@ -57,6 +65,7 @@ from shapely.geometry import box
 from shapely.geometry.base import BaseGeometry
 
 from decor_plate.geometry import (
+    QUAD_SEGS,
     cells_to_holes,
     fillet_radius,
     hole_pattern,
@@ -84,6 +93,7 @@ Kind = Literal[
     "pentaflake",
     "sierpinski_pentagon",
     "koch",
+    "koch_lattice",
     "htree",
 ]
 Point = tuple[float, float]
@@ -110,6 +120,8 @@ SQUARE_KINDS = frozenset({*REMOVED_NINTHS, "tsquare", "htree"})
 """Kinds laid out on the stretched square motif grid."""
 
 PENTAGON_KINDS = frozenset({"pentaflake", "sierpinski_pentagon"})
+KOCH_KINDS = frozenset({"koch", "koch_lattice"})
+"""Kinds built from the tip-to-tip Koch snowflakes on a triangular lattice."""
 
 SQRT3 = math.sqrt(3)
 PENTAGON_RATIO = (3 - math.sqrt(5)) / 2
@@ -127,6 +139,7 @@ AUTO_REPEAT: dict[str, int] = {
     "pentaflake": 2,
     "sierpinski_pentagon": 2,
     "koch": 3,
+    "koch_lattice": 5,
     "htree": 2,
 }
 """Motifs per row picked by ``repeat = 0`` when they are big enough."""
@@ -136,9 +149,9 @@ AUTO_MIN_DEPTH = 2
 
 @dataclass(frozen=True)
 class FractalParams:
-    kind: Kind = "carpet"  # carpet, triangle (alternating up/down rows), vicsek cross, cantor dust, tsquare, hexaflake, pentaflake, sierpinski_pentagon, koch snowflake tiling, htree strokes
+    kind: Kind = "carpet"  # carpet, triangle (alternating up/down rows), vicsek cross, cantor dust, tsquare, hexaflake, pentaflake, sierpinski_pentagon, koch snowflake tiling, koch_lattice snowflake outlines, htree strokes
     depth: int = 0  # recursion levels; 0 = deepest level whose smallest hole and smallest bar both stay printable
-    repeat: int = 0  # motifs per row; 0 = auto (3 for squares/triangles/koch, 2 for flakes/htree, fewer if too small)
+    repeat: int = 0  # motifs per row; 0 = auto (3 for squares/triangles/koch, 5 for koch_lattice, 2 for flakes/htree, fewer if too small)
     line_mm: float = 1.8  # black border kept around every removed cell (H-tree: stroke width)
     corner_mm: float = 0.6  # fillet radius of the hole corners
     width_mm: float = SHEET_WIDTH_MM
@@ -185,7 +198,7 @@ def _smallest_inradius(p: FractalParams, depth: int) -> float:
     if p.kind in PENTAGON_KINDS:  # golden notch with legs r * side of its pentagon: inradius side * r^2 * sin 36
         side = 2 * _pentagon_apothem(p) * SIN36 / COS36
         return side * PENTAGON_RATIO ** (depth + 1) * SIN36
-    if p.kind == "koch":  # the last bumps: equilateral triangles of side L / 3^depth, L = pitch * sqrt(3) / 2
+    if p.kind in KOCH_KINDS:  # the last bumps: equilateral triangles of side L / 3^depth, L = pitch * sqrt(3) / 2
         return _koch_pitch(p) / 4 / 3**depth
     motif_w, motif_h, _ = _motif_size(p)
     if p.kind == "triangle":
@@ -201,8 +214,13 @@ def _smallest_inradius(p: FractalParams, depth: int) -> float:
 
 
 def _max_depth(p: FractalParams) -> int:
-    """Deepest level whose smallest removed cell survives the ``line_mm / 2`` inset and the opening."""
-    required = p.line_mm / 2 + fillet_radius(p.corner_mm, p.min_gap_mm) + HOLE_MARGIN_MM / 2
+    """Deepest level whose smallest removed cell survives the ``line_mm / 2`` inset and the opening.
+
+    Koch lattice bumps are open to their snowflake: the opening only rounds their tip, so a third of it is enough.
+    """
+    radius = fillet_radius(p.corner_mm, p.min_gap_mm)
+    opening = radius / 3 if p.kind == "koch_lattice" else radius
+    required = p.line_mm / 2 + opening + HOLE_MARGIN_MM / 2
     depth = 0
     while _smallest_inradius(p, depth + 1) >= required:
         depth += 1
@@ -466,6 +484,15 @@ def _koch_snowflakes(p: FractalParams, depth: int) -> list[Poly]:
     return [_koch_snowflake(c, pitch * SQRT3 / 2, depth) for c in centres]
 
 
+def _koch_lattice_strokes(p: FractalParams, depth: int) -> BaseGeometry:
+    """Outlines of the tip-to-tip snowflakes as one stroke network, ``line_mm`` wide with round joins.
+
+    Round joins keep the 60 degree snowflake tips poking into the gaps a full ``line_mm`` wide.
+    """
+    rings = shapely.get_exterior_ring([ShapelyPolygon(flake) for flake in _koch_snowflakes(p, depth)])
+    return shapely.union_all(shapely.buffer(rings, p.line_mm / 2, quad_segs=QUAD_SEGS, join_style="round"))
+
+
 def _clipped(cells: list[Poly], inner: ShapelyPolygon) -> list[BaseGeometry]:
     clipped = shapely.intersection([ShapelyPolygon(cell) for cell in cells], inner)
     return [cell for cell in clipped if not cell.is_empty]
@@ -532,13 +559,20 @@ def _htree_strokes(p: FractalParams, depth: int) -> BaseGeometry:
     return MultiLineString(segments).buffer(p.line_mm / 2, cap_style="flat", join_style="mitre")
 
 
+STROKES: dict[str, Callable[[FractalParams, int], BaseGeometry]] = {
+    "htree": _htree_strokes,
+    "koch_lattice": _koch_lattice_strokes,
+}
+"""Kinds drawn as a black stroke network; the white between the strokes is opened into holes."""
+
+
 def generate(params: FractalParams) -> Pattern:
     """Build the fractal pattern; raises ``ValueError`` if the minimum feature/gap or coverage rules cannot be met."""
     p, depth = _validate(params)
     radius = fillet_radius(p.corner_mm, p.min_gap_mm)
     inner = inner_box(p.width_mm, p.height_mm, p.frame_mm)
-    if p.kind == "htree":
-        holes = strokes_to_holes(_htree_strokes(p, depth), inner, radius_mm=radius, min_feature_mm=p.min_feature_mm)
+    if p.kind in STROKES:
+        holes = strokes_to_holes(STROKES[p.kind](p, depth), inner, radius_mm=radius, min_feature_mm=p.min_feature_mm)
     else:
         holes = cells_to_holes(_cells(p, depth), line_mm=p.line_mm, radius_mm=radius, min_feature_mm=p.min_feature_mm)
     cut = shapely.area([ShapelyPolygon(h) for h in holes]).sum() / inner.area
@@ -547,6 +581,12 @@ def generate(params: FractalParams) -> Pattern:
         raise ValueError(
             f"the {p.kind} holes cut only {cut:.1%} of the inner area (at least {min_cut:.0%} needed);"
             f" use a smaller repeat or a thinner line"
+        )
+    max_cut = 1 - COVERAGE_RANGE[0]
+    if cut > max_cut:
+        raise ValueError(
+            f"the {p.kind} holes cut {cut:.1%} of the inner area (at most {max_cut:.0%} allowed);"
+            f" use a larger repeat or a thicker line"
         )
     meta: dict[str, object] = {
         "kind": p.kind,

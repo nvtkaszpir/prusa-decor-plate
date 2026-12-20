@@ -1,6 +1,6 @@
 # fractal
 
-depth-limited fractals: Sierpinski carpet/triangle/pentagon, Vicsek, Cantor dust, T-square, hexaflake, pentaflake, Koch tiling, H-tree
+depth-limited fractals: Sierpinski carpet/triangle/pentagon, Vicsek, Cantor dust, T-square, hexaflake, pentaflake, Koch tiling, Koch snowflake lattice, H-tree
 
 ## Usage
 
@@ -12,7 +12,7 @@ uv run decor-plate fractal --help
 
 ## Variants
 
-The default options and 9 variants; each variant changes one option, as `decor-plate all --variants` renders them. Black is material, white is cut out.
+The default options and 10 variants; each variant changes one option, as `decor-plate all --variants` renders them. Black is material, white is cut out.
 
 <div class="grid cards" markdown>
 
@@ -51,6 +51,10 @@ The default options and 9 variants; each variant changes one option, as `decor-p
 -   [![fractal-koch](../images/fractal-koch.png){ loading=lazy }](../images/fractal-koch.png)
 
     `fractal-koch` · `--kind koch`
+
+-   [![fractal-koch_lattice](../images/fractal-koch_lattice.png){ loading=lazy }](../images/fractal-koch_lattice.png)
+
+    `fractal-koch_lattice` · `--kind koch_lattice`
 
 -   [![fractal-htree](../images/fractal-htree.png){ loading=lazy }](../images/fractal-htree.png)
 

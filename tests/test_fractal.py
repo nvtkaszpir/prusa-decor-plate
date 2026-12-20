@@ -1,14 +1,16 @@
 import math
 from collections.abc import Callable
+from dataclasses import replace
 
 import numpy as np
 import pytest
 import shapely
+from shapely.geometry import Point
 from shapely.geometry import Polygon as ShapelyPolygon
 
 from decor_plate.fractal import FractalParams, generate
 from decor_plate.render import rasterize
-from decor_plate.validate import validate
+from decor_plate.validate import validate, validate_vector
 
 TOL = 1e-3
 SMALL = {"width_mm": 80.0, "height_mm": 60.0}
@@ -23,6 +25,7 @@ KINDS = [
     "pentaflake",
     "sierpinski_pentagon",
     "koch",
+    "koch_lattice",
     "htree",
 ]
 NEW_KINDS = KINDS[3:]
@@ -191,6 +194,71 @@ def test_koch_snowflake_grows_by_the_koch_area_ratio() -> None:
     # snowflake area after n levels: A0 (1 + 1/3 sum (4/9)^k); bumps point outwards so it grows
     assert central(2).area / central(1).area == pytest.approx((1 + 1 / 3 + 4 / 27) / (1 + 1 / 3), rel=0.03)
     assert central(2).centroid.distance(central(1).centroid) < TOL
+
+
+KOCH_PITCH = 60.0  # MID, repeat 2: two snowflakes per 120 mm row, one centred on (65, 65)
+KOCH_TIP = Point(65 + KOCH_PITCH / 2, 65)  # where that snowflake touches its right neighbour
+KOCH_GAP = Point(65 + KOCH_PITCH / 2, 65 + KOCH_PITCH / (2 * math.sqrt(3)))  # centre of the gap below that tip
+
+
+def hole_at(params: FractalParams, point: Point) -> ShapelyPolygon | None:
+    return next((hole for hole in hole_geoms(params) if hole.contains(point)), None)
+
+
+def test_koch_lattice_cuts_the_gaps_the_koch_tiling_keeps_black() -> None:
+    plain = FractalParams(**MID, kind="koch", repeat=2)
+    lattice = FractalParams(**MID, kind="koch_lattice", repeat=2, depth=1)
+    assert hole_at(plain, Point(65, 65)) is not None
+    assert hole_at(plain, KOCH_GAP) is None
+    flake, gap = hole_at(lattice, Point(65, 65)), hole_at(lattice, KOCH_GAP)
+    assert flake is not None and gap is not None
+    assert hole_at(lattice, KOCH_TIP) is None  # the outlines cross in material where the snowflakes touch
+    # the black between a snowflake and a gap is the outline stroke
+    assert flake.distance(gap) == pytest.approx(lattice.line_mm, abs=TOL)
+    # depth 1: hexagram snowflakes around regular hexagon gaps of half their area and perimeter
+    assert gap.centroid.distance(KOCH_GAP) < TOL
+    assert gap.area == pytest.approx(flake.area / 2, rel=0.01)
+
+
+@pytest.mark.parametrize("sheet", [{}, {"width_mm": 300.0, "height_mm": 300.0}])
+def test_koch_lattice_passes_raster_and_vector_validation(sheet: dict[str, float]) -> None:
+    # five small depth 2 snowflakes per row: 60 degree tips poke into the gaps and must stay a full line wide,
+    # and the open bumps are only rounded at their tips
+    params = FractalParams(**sheet, kind="koch_lattice")
+    pattern = generate(params)
+    assert (pattern.meta["repeat"], pattern.meta["depth"]) == (5, 2)
+    report = validate(rasterize(pattern, 200), 200, width_mm=params.width_mm, height_mm=params.height_mm)
+    assert report.ok, str(report)
+    vector = validate_vector(pattern)
+    assert vector.ok, str(vector)
+
+
+@pytest.mark.parametrize(
+    ("sheet", "line_mm", "corner_mm", "depth", "repeat"),
+    [
+        ({}, 1.5, 0.0, 2, 6),
+        ({}, 3.5, 1.5, 2, 2),
+        ({"width_mm": 300.0, "height_mm": 300.0}, 1.5, 1.5, 3, 2),
+    ],
+)
+def test_densest_koch_lattice_allowed_is_valid(
+    sheet: dict[str, float], line_mm: float, corner_mm: float, depth: int, repeat: int
+) -> None:
+    # the open-bump depth bound admits smaller snowflakes than a closed cell would; its densest case must still pass
+    params = FractalParams(**sheet, kind="koch_lattice", line_mm=line_mm, corner_mm=corner_mm, depth=depth)
+    pattern = generate(replace(params, repeat=repeat))
+    report = validate(rasterize(pattern, 200), 200, width_mm=params.width_mm, height_mm=params.height_mm)
+    assert report.ok, str(report)
+    vector = validate_vector(pattern)
+    assert vector.ok, str(vector)
+    with pytest.raises(ValueError, match="too deep"):
+        generate(replace(params, repeat=repeat + 1))
+
+
+def test_too_thin_lattice_raises() -> None:
+    # full sheet, one hexagram snowflake per row: 1.8 mm outlines leave about 3 % material, under the 5 % minimum
+    with pytest.raises(ValueError, match="larger repeat"):
+        generate(FractalParams(kind="koch_lattice", repeat=1, depth=1))
 
 
 @pytest.mark.parametrize(("repeat", "depth", "regions"), [(1, 1, 2), (1, 2, 4), (2, 1, 2), (2, 2, 5)])
